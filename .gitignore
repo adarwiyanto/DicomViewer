@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-*
+*.sqlite.*
+*.db
+*.dcm
+*.zip
+.env
+*.log

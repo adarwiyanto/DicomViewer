@@ -1,0 +1,51 @@
+{
+  "name": "adena-dicom-viewer",
+  "version": "2.8.0",
+  "description": "Offline DICOM viewer from zero: Electron, Node.js, SQLite, custom DICOM parser and Canvas renderer.",
+  "main": "src/main/main.js",
+  "author": "Adena",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "dev": "electron .",
+    "start": "electron .",
+    "build": "electron-builder --win nsis portable --x64",
+    "pack": "electron-builder --dir",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "sql.js": "1.11.0",
+    "electron-store": "8.2.0"
+  },
+  "devDependencies": {
+    "electron": "31.7.7",
+    "electron-builder": "24.13.3"
+  },
+  "build": {
+    "appId": "id.adena.dicomviewer",
+    "productName": "Adena Dicom Viewer",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "src/assets/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp"
+    },
+    "asarUnpack": [
+      "**/*.wasm"
+    ]
+  }
+}

@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Adena Dicom Viewer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell shell-bottom-nav">
+    <section class="workspace">
+      <header class="topbar">
+        <div class="brand-inline">
+          <div class="logo-mark"><img src="../assets/adena-brand.png" alt="Adena" /></div>
+          <div>
+            <div class="page-title" id="pageTitle">DICOM Viewer <small>2.8.0</small></div>
+            <div class="page-subtitle" id="pageSubtitle">DICOM Radiologi</div>
+          </div>
+        </div>
+        <nav class="bottom-tabs" aria-label="Navigasi workstation">
+          <button class="nav-item active" data-page="worklist">▦ Worklist</button>
+          <button class="nav-item" data-page="viewer">▣ Viewer</button>
+          <button class="nav-item" data-page="ai">✦ AI Chat</button>
+          <button class="nav-item" data-page="report">▤ Laporan</button>
+          <button class="nav-item" data-page="setting">⚙ Pengaturan</button>
+          <div class="bottom-storage"><span>Local DB</span><b id="storageStatus">Online</b><i id="storageBar"></i><em id="storageText">Ready</em></div>
+        </nav>
+        <div class="top-actions database-only is-hidden">
+          <input id="globalSearch" class="global-search" placeholder="Search patient / study..." />
+          <button id="btnImport" class="primary">⇧ Import Folder</button>
+          <button id="btnImportZip" class="primary secondary">⇧ Import ZIP</button>
+          <button id="btnRefresh">⟳ Refresh</button>
+          <button id="btnExportDb">⇩ Export DB</button>
+        </div>
+      </header>
+
+      <main class="page active" id="page-viewer">
+        <div class="workstation-layout" id="workstationLayout">
+          <!-- Patient worklist and viewer share a single, resizable workspace. -->
+        <section class="patient-db-grid" id="patientWorklist">
+          <section class="panel patient-preview">
+            <div class="worklist-heading"><b>▦ &nbsp; Database Pasien</b><button id="btnCollapseWorklist" type="button" title="Sembunyikan daftar pasien">❮❮</button></div>
+            <div class="worklist-search-area"></div>
+            <div class="database-controls">
+              <label class="period-filter">Periode
+                <select id="patientPeriodFilter">
+                  <option value="all">Semua</option>
+                  <option value="today">Hari ini</option>
+                  <option value="yesterday">Kemarin</option>
+                  <option value="last7">7 hari terakhir</option>
+                  <option value="last30">30 hari terakhir</option>
+                  <option value="thisMonth">Bulan ini</option>
+                  <option value="lastMonth">Bulan lalu</option>
+                </select>
+              </label>
+              <label class="period-filter">RS
+                <select id="patientFacilityFilter">
+                  <option value="all">Semua</option>
+                  <option value="RSUD HM Judono">RSUD HM Judono</option>
+                  <option value="RSUD Syamsudin">RSUD Syamsudin</option>
+                </select>
+              </label>
+              <label class="period-filter">Pemeriksaan
+                <select id="patientExamTypeFilter">
+                  <option value="all">Semua</option>
+                  <option value="CT">CT</option>
+                  <option value="Konvensional">Konvensional</option>
+                  <option value="MRI">MRI</option>
+                  <option value="USG">USG</option>
+                </select>
+              </label>
+              <select id="patientReadFilter" aria-label="Filter status"><option value="all">Semua Status</option><option value="new">Baru</option><option value="opened">Sudah Dibuka</option></select>
+              <div class="worklist-stats" id="worklistStats"></div>
+              <div class="worklist-bulk"><label><input id="worklistSelectAll" type="checkbox" /> Pilih Semua</label><span id="selectedPatientsText" class="selected-patients-text">0 dipilih</span></div>
+              <button id="btnDeletePatients" class="danger" disabled>▤ Hapus Pasien</button>
+            </div>
+            <div class="table-wrap patient-table-wrap"><table id="patientsTable"></table></div>
+            <section class="study-details" aria-label="Detail study">
+              <h3>Detail Studi</h3>
+              <div id="studyDetail">Belum ada studi dipilih.</div>
+              <label for="studyPicker">Studi pasien</label>
+              <select id="studyPicker" disabled><option>Belum ada pasien</option></select>
+              <div class="study-actions">
+                <button id="btnDetailViewer" class="primary" disabled>Buka Viewer</button>
+                <button id="btnDetailReport" disabled>Laporan</button>
+                <button id="btnDetailExport" disabled>Ekspor</button>
+              </div>
+            </section>
+            <div id="databaseMiniStats" class="database-mini-stats" aria-live="polite"></div>
+          </section>
+        </section>
+      
+          <div id="worklistResizeHandle" class="worklist-resize-handle" role="separator" aria-label="Ubah lebar database pasien" tabindex="0"></div>
+          <section class="viewer-layout viewer-layout-full" id="viewerLayout">
+          <aside class="panel series-panel" id="leftSidebarPanel">
+            <div id="generalSeriesSidebar">
+              <div class="panel-title">Series <small id="seriesCountLabel">0</small></div>
+              <div id="seriesList" class="list compact"></div>
+            </div>
+            <div id="cardiacWorkflowSidebar" class="cardiac-workflow-sidebar" hidden>
+              <div class="cardiac-workflow-head">
+                <div><b>CT Cardiac</b><small>Workflow</small></div>
+                <span id="cardiacWorkflowOverall" class="workflow-overall pending">Preparing</span>
+              </div>
+              <div class="cardiac-workflow-list" id="cardiacWorkflowList">
+                <button class="workflow-step active" data-workflow-step="dataset" type="button"><span class="workflow-step-state">●</span><span><b>Dataset</b><small id="workflowDatasetText">Membaca series...</small></span></button>
+                <button class="workflow-step" data-workflow-step="phase" type="button"><span class="workflow-step-state">○</span><span><b>Cardiac Phase</b><small id="workflowPhaseText">Belum dipilih</small></span></button>
+                <button class="workflow-step" data-workflow-step="volume" type="button"><span class="workflow-step-state">○</span><span><b>Volume</b><small id="workflowVolumeText">Belum divalidasi</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="mpr" type="button" disabled title="MPR tersedia setelah geometri volume tervalidasi"><span class="workflow-step-state">○</span><span><b>True MPR</b><small>Menunggu volume valid</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="centerline" type="button" disabled><span class="workflow-step-state">○</span><span><b>Centerline</b><small>Belum tersedia</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="cpr" type="button" disabled><span class="workflow-step-state">○</span><span><b>CPR</b><small>Belum tersedia</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="cross" type="button" disabled><span class="workflow-step-state">○</span><span><b>Cross-section</b><small>Belum tersedia</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="calcium" type="button" disabled><span class="workflow-step-state">○</span><span><b>Calcium Score</b><small>Belum dimulai</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="stenosis" type="button" disabled><span class="workflow-step-state">○</span><span><b>Stenosis & Plaque</b><small>Belum tersedia</small></span></button>
+                <button class="workflow-step locked" data-workflow-step="report" type="button" disabled><span class="workflow-step-state">○</span><span><b>Report</b><small>Belum selesai</small></span></button>
+              </div>
+              <div id="cardiacRawDataDrawer" class="cardiac-raw-data-drawer" hidden>
+                <div class="cardiac-data-head"><b>Data series mentah</b><button id="btnCloseCardiacData" type="button" aria-label="Tutup data series">×</button></div>
+                <div id="cardiacSeriesList" class="list compact cardiac-series-list"></div>
+              </div>
+            </div>
+          </aside>
+
+          <section class="viewer-card">
+            <div class="study-identity-bar" id="studyIdentityBar"><div id="activePatientIdentity">Pilih pasien dari database</div><div id="activeStudyIdentity"></div></div>
+            <div class="viewer-toolbar">
+              <button id="btnToggleSeries" title="Hide/show panel series kiri"><span class="tool-ico">☰</span><b>Series</b><small>Hide</small></button>
+              <button id="btnReadingFullscreen" title="Fullscreen viewer; panel expertise kanan disembunyikan"><span class="tool-ico">⛶</span><b>Full</b><small>F11</small></button>
+              <div class="split-control" id="wlPresetWrap"><button data-tool="window" class="tool active" title="Window Width/Level — shortcut W. Drag: horizontal=width, vertical=level"><span class="tool-ico">◫</span><b>W/L</b><small>W</small></button><button type="button" id="btnWlPresetMenu" class="split-arrow" title="Window Level presets" aria-label="Buka pilihan Window Level">▾</button><div id="wlPresetMenu" class="adena-float-menu adena-wl-menu" hidden><div class="adena-popup-heading">Window Level Presets <span>WW / WL</span></div><div id="wlPresetItems"></div><button type="button" id="btnAddWlPreset" class="adena-popup-add">＋ Tambah preset custom</button></div></div>
+              <button data-tool="pan" class="tool" title="Pan — shortcut P. Middle mouse drag always pans"><span class="tool-ico">✋</span><b>Pan</b><small>P</small></button>
+              <div class="toolbar-menu-wrap" id="measurementToolWrap">
+                <button id="btnMeasurementMenu" class="toolbar-menu-button" title="Measurement tools"><span class="tool-ico">╱</span><b id="measurementToolLabel">Measure</b><small>▼</small></button>
+                <div id="measurementToolMenu" class="toolbar-popup-menu" hidden>
+                  <button data-tool="length" class="tool menu-tool" title="Length / diameter — shortcut L"><span>╱</span><b>Length</b><kbd>L</kbd></button>
+                  <button data-tool="cobb" class="tool menu-tool" title="Cobb angle — shortcut C"><span>∠</span><b>Cobb angle</b><kbd>C</kbd></button>
+                  <button data-tool="circle-hu" class="tool menu-tool" title="Circle ROI HU — shortcut H"><span>○</span><b>Circle ROI / HU</b><kbd>H</kbd></button>
+                  <button id="btnEllipsoidVolume" class="menu-action" title="Ellipsoid volume — shortcut V"><span>◉</span><b>Ellipsoid volume</b><kbd>V</kbd></button>
+                  <button id="btnRatio" class="menu-action" title="Ratio — shortcut Shift+R"><span>A:B</span><b>Ratio</b><kbd>⇧R</kbd></button>
+                </div>
+              </div>
+              <button id="btnAi" class="primary secondary" title="AI"><span class="tool-ico">AI</span><b>AI</b><small>Ask</small></button>
+              <div class="split-control" id="captureWrap"><button id="btnCapture" title="Capture gambar viewport aktif"><span class="tool-ico">▣</span><b>Capture</b></button><button id="btnCaptureMenu" class="split-arrow" title="Capture / Import / Export">▾</button><div id="captureMenu" class="adena-float-menu adena-capture-menu" hidden><button data-capture="import">Import Capture (JPG/PNG)</button><button data-capture="capture">Capture Image</button><button data-capture="export">Export Capture (PNG/JPG)</button><button data-capture="download">Export series (JPG/MP4)</button></div></div><input id="captureImportInput" type="file" accept="image/jpeg,image/png" hidden>
+              <button id="btnInvert" title="Invert grayscale — shortcut I"><span class="tool-ico">◐</span><b>Invert</b><small>I</small></button>
+              <button id="btnReset" title="Reset view and center image — shortcut R"><span class="tool-ico">↺</span><b>Reset</b><small>R</small></button>
+              <div class="toolbar-menu-wrap layout-picker-wrap">
+                <button id="btnLayoutPicker" class="toolbar-menu-button layout-button" title="Pilih layout viewport"><span class="layout-button-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></span><b id="layoutPickerLabel">1×1</b><small>▼</small></button>
+                <div id="layoutPickerMenu" class="layout-picker-menu" hidden>
+                  <div class="layout-grid-picker" id="layoutGridPicker" aria-label="Pilih jumlah baris dan kolom viewport">
+                    <button class="layout-grid-cell" data-row="1" data-col="1" aria-label="1 kali 1"></button><button class="layout-grid-cell" data-row="1" data-col="2" aria-label="1 kali 2"></button><button class="layout-grid-cell" data-row="1" data-col="3" aria-label="1 kali 3"></button>
+                    <button class="layout-grid-cell" data-row="2" data-col="1" aria-label="2 kali 1"></button><button class="layout-grid-cell" data-row="2" data-col="2" aria-label="2 kali 2"></button><button class="layout-grid-cell" data-row="2" data-col="3" aria-label="2 kali 3"></button>
+                    <button class="layout-grid-cell" data-row="3" data-col="1" aria-label="3 kali 1"></button><button class="layout-grid-cell" data-row="3" data-col="2" aria-label="3 kali 2"></button><button class="layout-grid-cell" data-row="3" data-col="3" aria-label="3 kali 3"></button>
+                  </div>
+                  <div id="layoutGridPreview" class="layout-grid-preview">1 × 1</div>
+                  <button class="layout-acs-option" data-layout="acs"><b>ACS</b><span>Axial · Coronal · Sagittal</span><kbd>A</kbd></button>
+                </div>
+              </div>
+              <select id="linkSelect" title="Sinkronisasi slice">
+                <option value="off">Link Off</option>
+                <option value="same">Link Same Plane</option>
+              </select>
+            </div>
+
+            <section id="cardiacModePanel" class="cardiac-mode-panel" hidden aria-live="polite">
+              <div class="cardiac-mode-head">
+                <div><b>CT Cardiac</b><span id="cardiacModeStudyText">Automated cardiac workspace</span></div>
+                <span id="cardiacInlinePhase" class="cardiac-mode-badge">Preparing...</span>
+              </div>
+              <div class="cardiac-tool-strip" aria-label="CT Cardiac tools">
+                <button id="btnCardiacPhase" type="button" title="Ganti fase cardiac secara manual">Cardiac Phase</button>
+                <button id="btnCardiacMpr" type="button" title="Bangun true MPR dari fase aktif">True MPR</button>
+                <button type="button" disabled title="Calcium scoring belum diaktifkan pada patch routing ini">Calcium Score</button>
+                <button type="button" disabled title="Coronary centerline belum diaktifkan pada patch routing ini">Centerline</button>
+                <button type="button" disabled title="Curved planar reformation belum diaktifkan pada patch routing ini">Straightened CPR</button>
+                <button type="button" disabled title="Cross-sectional vessel analysis belum diaktifkan pada patch routing ini">Vessel Cross-section</button>
+                <button type="button" disabled title="Analisis stenosis belum diaktifkan pada patch routing ini">Stenosis</button>
+              </div>
+              <p id="cardiacModeStatus">Dataset cardiac akan dianalisis dan fase utama dipilih otomatis saat study dibuka.</p>
+            </section>
+
+            <div id="viewerGrid" class="viewer-grid layout-2x2"></div>
+
+            <div id="cardiacInlineProgress" class="cardiac-inline-progress" hidden><span id="cardiacInlineProgressText">Menyiapkan CT Cardiac...</span><i><b id="cardiacInlineProgressBar"></b></i></div>
+            <footer class="viewer-status">
+              <span id="statusText">Ready.</span>
+              <span id="huText">HU: -</span>
+              <span id="wlText">W/L: -</span>
+              <span id="sliceText">Slice: -</span>
+              <span id="zoomText">Zoom: 100%</span>
+              <span id="measurementSummary">Measurements: -</span>
+            </footer>
+          </section>
+
+          <aside class="panel report-panel ai-chat-panel" id="reportPanel">
+            <div class="report-resize-handle" id="reportResizeHandle" title="Geser untuk memperbesar atau memperkecil panel" aria-label="Resize AI Chat"></div>
+            <div class="report-title-row ai-chat-title-row">
+              <div class="panel-title">AI Chat <small id="aiActiveProviderLabel">scientific advisor</small></div>
+              <div class="report-window-buttons">
+                <button id="btnClearAiChat" class="icon-button report-icon-button" title="Kosongkan percakapan study aktif" aria-label="Kosongkan percakapan">⌫</button>
+                <button id="btnMaximizeReportPanel" class="icon-button report-icon-button" title="Maximize AI Chat" aria-label="Maximize AI Chat">⛶</button>
+                <button id="btnHideReportPanel" class="icon-button report-icon-button" title="Sembunyikan AI Chat" aria-label="Sembunyikan AI Chat">×</button>
+              </div>
+            </div>
+            <div class="report-meta ai-chat-meta" id="reportMeta">Belum ada pasien terbuka.</div>
+            <div class="right-tabs"><button id="btnTabChat" class="active">AI Chat</button><button id="btnTabDraft">Laporan</button><button id="btnTabTemplate">Template</button></div>
+            <section id="draftEditorPane" hidden>
+              <div class="draft-label"><b>Draft ekspertise</b><span>Belum final</span></div>
+              <textarea id="reportEditor" spellcheck="false" placeholder="Tulis temuan dan kesimpulan untuk study aktif."></textarea>
+              <div class="draft-actions"><select id="autotextSelect" aria-label="AutoText"><option>AutoText...</option></select><button id="btnInsertAutotext">Sisipkan</button><button id="btnImportDotm">Import .dotm</button></div>
+              <div id="autotextPopup" class="autotext-popup" hidden></div>
+              <div class="draft-actions"><button id="btnSaveReport" class="primary">Simpan draft</button><button id="btnCopyReport">Salin</button><button id="btnClearReport">Kosongkan</button></div>
+            </section>
+            <div class="ai-mode-select"><label for="aiExecutionMode">Mode AI</label><select id="aiExecutionMode"><option value="auto">Otomatis</option><option value="single">Single agent</option><option value="multi">Multi-agent</option></select></div>
+            <div class="ai-scope-toolbar" role="group" aria-label="Cakupan percakapan AI">
+              <button class="ai-scope-button active" data-ai-scope="chat" type="button" title="Diskusi ringan tanpa mengirim gambar">Chat</button>
+              <button class="ai-scope-button" data-ai-scope="image" type="button" title="Analisis gambar aktif">Gambar</button>
+              <button class="ai-scope-button" data-ai-scope="series" type="button" title="Analisis series aktif">Series</button>
+              <button class="ai-scope-button" data-ai-scope="study" type="button" title="Analisis seluruh study aktif">Study</button>
+              <span id="aiAgentModeBadge" class="ai-agent-mode-badge">Single AI</span>
+            </div>
+            <div id="aiChatMessages" class="ai-chat-messages" aria-live="polite">
+              <div class="ai-chat-empty"><b>AI siap berdiskusi.</b><span>Keputusan akhir tetap pada dokter. Buka studi, pilih cakupan, lalu mulai diskusi.</span></div>
+            </div>
+            <button id="aiChatNewMessageNotice" class="ai-chat-new-message-notice" type="button" hidden>
+              <span id="aiChatNewMessageText">1 jawaban baru belum dilihat</span><b>↓</b>
+            </button>
+            <div id="aiChatProgress" class="ai-chat-progress" hidden>
+              <div><span id="aiChatProgressText">Menyiapkan AI...</span><b id="aiChatProgressPct">0%</b></div>
+              <i><b id="aiChatProgressBar"></b></i>
+            </div>
+            <div class="ai-chat-quick-actions">
+              <button id="btnAiAnalyzeImage" type="button">Analisis gambar</button>
+              <button id="btnAiAnalyzeSeries" type="button">Analisis series</button>
+              <button id="btnAiAnalyzeStudy" type="button">Analisis study</button>
+              <button id="btnAiSecondOpinion" type="button">Second opinion</button>
+              <button id="btnAiDraftExpertise" type="button">Susun draft expertise</button>
+            </div>
+            <div class="ai-chat-composer">
+              <textarea id="aiChatInput" rows="3" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder="Diskusikan temuan atau beri instruksi. Enter untuk kirim, Shift+Enter untuk baris baru."></textarea>
+              <div class="ai-chat-composer-actions">
+                <button id="btnAiDictate" class="ai-mic-button" type="button" title="Mulai dictation" aria-label="Mulai dictation">🎙</button>
+                <button id="btnAiSendChat" class="primary" type="button">Kirim</button>
+              </div>
+            </div>
+            <div class="ai-chat-footer-actions">
+              <button id="btnCopyAiAnswer" type="button">Copy jawaban terakhir</button>
+              <button id="btnSaveAiDraft" class="primary secondary" type="button">Simpan sebagai Draft Expertise</button>
+              <span id="aiChatStatus">Siap.</span>
+            </div>
+          </aside>
+          <button id="btnShowReportPanel" class="report-show-button" title="Tampilkan AI Chat" aria-label="Tampilkan AI Chat" hidden>AI</button>
+        </section>
+        </div>
+      </main>
+
+      <main class="page" id="page-setting">
+        <section class="settings-page">
+          <section class="panel settings-panel ai-provider-settings">
+            <div class="panel-title">Setting <small>AI Provider & Template</small></div>
+            <div class="provider-manager-layout">
+              <aside class="provider-list-pane">
+                <div class="provider-list-head"><b>AI Provider</b><button id="btnAddAiProvider" type="button">+ Provider</button></div>
+                <div id="aiProviderList" class="provider-list"></div>
+              </aside>
+              <section class="provider-editor-pane">
+                <div class="settings-grid provider-settings-grid">
+                  <label>Nama provider
+                    <input id="aiProviderNameInput" placeholder="Contoh: OpenAI Utama" autocomplete="off" />
+                  </label>
+                  <label>Jenis provider
+                    <select id="aiProviderTypeSelect">
+                      <option value="openai">OpenAI</option>
+                      <option value="gemini">Google Gemini</option>
+                      <option value="anthropic">Anthropic Claude</option>
+                      <option value="azure-openai">Azure OpenAI</option>
+                      <option value="openai-compatible">OpenAI-compatible / Local</option>
+                    </select>
+                  </label>
+                  <label>API key
+                    <input id="aiKeyInput" type="password" placeholder="API key" autocomplete="new-password" />
+                  </label>
+                  <label>Base URL API
+                    <input id="aiBaseUrlInput" placeholder="Endpoint provider" />
+                  </label>
+                  <label>Prioritas fallback
+                    <input id="aiProviderPriorityInput" type="number" min="1" max="99" value="1" />
+                  </label>
+                  <label class="settings-check-label"><input id="aiProviderEnabledInput" type="checkbox" checked /> Provider aktif</label>
+                </div>
+                <div class="provider-sync-actions">
+                  <button id="btnSyncAiModels" class="primary secondary" type="button">Uji & Ambil Model</button>
+                  <button id="btnDeleteAiProvider" class="danger" type="button">Hapus Provider</button>
+                  <span id="aiModelSyncStatus">Model belum disinkronkan.</span>
+                </div>
+                <div class="ai-model-role-grid">
+                  <label>Model chat hemat<select id="aiChatModelSelect"></select></label>
+                  <label>Model vision<select id="aiVisionModelSelect"></select></label>
+                  <label>Model dictation<select id="aiDictationModelSelect"></select></label>
+                  <label>Model koordinator<select id="aiCoordinatorModelSelect"></select></label>
+                  <label>Model reviewer/konsolidator<select id="aiReviewerModelSelect"></select></label>
+                </div>
+                <p class="settings-note">Daftar model diambil otomatis dari server provider. Yang disimpan hanya ID dan metadata model, bukan file model AI.</p>
+              </section>
+            </div>
+            <div class="ai-runtime-settings">
+              <div class="panel-subtitle">Perilaku AI</div>
+              <div class="settings-grid runtime-settings-grid">
+                <label class="settings-check-label"><input id="aiFallbackEnabledInput" type="checkbox" checked /> Fallback otomatis saat quota/rate limit/provider gagal</label>
+                <label>Multiple agent
+                  <select id="aiMultiAgentModeSelect"><option value="visual-on-demand">Hanya saat analisis gambar/series/study</option><option value="manual">Hanya bila dipilih manual</option><option value="off">Nonaktif</option></select>
+                </label>
+                <label>Maksimum agent<input id="aiMaxAgentsInput" type="number" min="1" max="5" value="3" /></label>
+                <label>Profil analisis
+                  <select id="aiAnalysisProfileSelect"><option value="economy">Hemat</option><option value="standard">Standar</option><option value="deep">Mendalam (seluruh slice)</option></select>
+                </label>
+                <label class="settings-check-label"><input id="aiScientificChallengeInput" type="checkbox" checked disabled /> Scientific advisor wajib aktif</label>
+              </div>
+            </div>
+            <div class="settings-template-block ai-template-settings-block">
+              <label class="settings-prompt-label">Prompt format laporan AI
+                <textarea id="aiPromptInput" rows="12" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder="Prompt gaya laporan radiologi Dok."></textarea>
+              </label>
+              <label>Template normal pemeriksaan<select id="aiTemplateExamSelect"></select></label>
+              <div class="settings-inline-add">
+                <label>Tambah jenis pemeriksaan<input id="aiNewExamTypeInput" placeholder="Contoh: CT Urogram" autocomplete="off" /></label>
+                <button id="btnAddAiExamType" type="button">Tambah Pemeriksaan</button>
+              </div>
+              <label class="settings-prompt-label">Isi template normal
+                <textarea id="aiTemplateInput" rows="10" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="off" placeholder="Template ini menjadi acuan struktur expertise. Temuan final tetap ditentukan dokter."></textarea>
+              </label>
+              <div class="settings-template-actions"><button id="btnSaveAiTemplate" type="button">Save Template Pemeriksaan</button></div>
+            </div>
+            <div class="settings-actions">
+              <button id="btnSaveAiSettings" class="primary">Save Setting AI</button>
+              <span id="aiSettingsStatus">Setting AI belum dimuat.</span>
+            </div>
+          </section>
+        </section>
+      </main>
+
+    </section>
+
+
+  </div>
+
+  <div id="measurementMenu" class="context-menu"><button id="btnDeleteMeasurement">Hapus Pengukuran</button></div>
+
+  <div id="importProgressToast" class="import-progress-toast" aria-live="polite">
+    <div class="import-progress-head">
+      <b id="importProgressTitle">Import ZIP</b>
+      <span id="importProgressPct">0%</span>
+    </div>
+    <div class="import-progress-bar"><i id="importProgressBar"></i></div>
+    <div id="importProgressMsg" class="import-progress-msg">Menunggu proses...</div>
+    <div id="importProgressLog" class="import-progress-log"></div>
+  </div>
+
+  <div id="volumeModal" class="modal-backdrop" aria-hidden="true">
+    <div class="volume-modal" role="dialog" aria-modal="true" aria-labelledby="volumeTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="volumeTitle">Volume Ellipsoid</h3>
+          <p>Ambil 3 pengukuran length terakhir sebagai AP, LL, dan CC.</p>
+        </div>
+        <button id="btnCloseVolume" class="icon-only" title="Tutup">×</button>
+      </div>
+      <div class="volume-grid">
+        <label>AP (mm)<input id="volAP" type="number" step="0.1" min="0" /></label>
+        <label>LL (mm)<input id="volLL" type="number" step="0.1" min="0" /></label>
+        <label>CC (mm)<input id="volCC" type="number" step="0.1" min="0" /></label>
+      </div>
+      <div id="volumeResult" class="volume-result">Volume: -</div>
+      <div id="volumeSource" class="volume-source"></div>
+      <div class="modal-actions">
+        <button id="btnRecalcVolume" class="primary">Hitung Ulang</button>
+        <button id="btnCopyVolume">Copy hasil</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="ratioModal" class="modal-backdrop" aria-hidden="true">
+    <div class="volume-modal" role="dialog" aria-modal="true" aria-labelledby="ratioTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="ratioTitle">Perbandingan Garis A:B</h3>
+          <p>Ambil 2 pengukuran length terakhir sebagai garis A dan garis B.</p>
+        </div>
+        <button id="btnCloseRatio" class="icon-only" title="Tutup">×</button>
+      </div>
+      <div id="ratioResult" class="volume-result">Ratio: -</div>
+      <div id="ratioSource" class="volume-source"></div>
+      <div class="modal-actions">
+        <button id="btnCopyRatio">Copy hasil</button>
+      </div>
+    </div>
+  </div>
+
+
+
+  <div id="downloadModal" class="modal-backdrop" aria-hidden="true">
+    <div class="volume-modal download-modal" role="dialog" aria-modal="true" aria-labelledby="downloadTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="downloadTitle">Download DICOM</h3>
+          <p>Pilih nama file, jenis download, dan scope series.</p>
+        </div>
+        <button id="btnCloseDownload" class="icon-only" title="Tutup">×</button>
+      </div>
+      <div class="download-grid">
+        <label>Nama file / prefix<input id="downloadPrefix" type="text" placeholder="adena_dicom" /></label>
+        <label>Jenis download
+          <select id="downloadKind">
+            <option value="jpg">JPG</option>
+            <option value="mp4">MP4 Movie</option>
+          </select>
+        </label>
+        <label>Scope
+          <select id="downloadScope">
+            <option value="active-image">Gambar aktif</option>
+            <option value="active-series">Series aktif</option>
+            <option value="open-series">Semua series yang terbuka</option>
+            <option value="study-series">Semua series pada study aktif</option>
+          </select>
+        </label>
+        <label>FPS movie<input id="downloadFps" type="number" min="1" max="30" step="1" value="10" /></label>
+      </div>
+      <div id="downloadInfo" class="volume-source">JPG gambar aktif akan memakai dialog Save As. Batch JPG dan multi-series MP4 memakai folder tujuan.</div>
+      <div class="modal-actions">
+        <button id="btnStartDownload" class="primary">Download</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="importMetaModal" class="modal-backdrop" aria-hidden="true">
+    <div class="volume-modal import-meta-modal" role="dialog" aria-modal="true" aria-labelledby="importMetaTitle">
+      <div class="modal-head">
+        <div>
+          <h3 id="importMetaTitle">Metadata Import ZIP</h3>
+          <p>Pilih asal pasien dan jenis pemeriksaan untuk ZIP ini.</p>
+        </div>
+        <button id="btnCancelImportMeta" class="icon-only" title="Batal">×</button>
+      </div>
+      <div class="import-meta-grid">
+        <label>Asal pasien / RS
+          <select id="importFacility">
+            <option value="RSUD HM Judono">RSUD HM Judono</option>
+            <option value="RSUD Syamsudin">RSUD Syamsudin</option>
+          </select>
+        </label>
+        <label>Jenis pemeriksaan
+          <select id="importExamType">
+            <option value="CT">CT</option>
+            <option value="Konvensional">Konvensional</option>
+            <option value="MRI">MRI</option>
+            <option value="USG">USG</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-actions import-meta-actions">
+        <button id="btnCancelImportMetaAction" type="button">Batal</button>
+        <button id="btnConfirmImportMeta" class="primary" type="button">Lanjut Import</button>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="cardiacPhaseModal" class="modal-backdrop" aria-hidden="true">
+    <div class="volume-modal cardiac-phase-modal" role="dialog" aria-modal="true" aria-labelledby="cardiacPhaseTitle">
+      <div class="modal-head">
+        <div><h3 id="cardiacPhaseTitle">Cardiac Phase</h3><p>Pilih fase R–R dan periksa kesiapan geometri volume.</p></div>
+        <button id="btnCloseCardiacPhase" class="icon-only" title="Tutup">×</button>
+      </div>
+      <div id="cardiacPhaseSummary" class="cardiac-phase-summary">Siap menganalisis fase cardiac.</div>
+      <div id="cardiacPhaseList" class="cardiac-phase-list"></div>
+      <div class="cardiac-phase-footer">
+        <div class="cardiac-progress-info"><span id="cardiacProgressText">Siap</span><span id="cardiacProgressPct">0%</span></div>
+        <div class="cardiac-progress-track" aria-label="Progress analisis cardiac"><div id="cardiacProgressBar" class="cardiac-progress-bar"></div></div>
+        <div class="cardiac-phase-actions"><button id="btnReanalyzeCardiacPhase" type="button">Analisis ulang</button><button id="btnCloseCardiacPhaseAction" type="button">Tutup</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="adena-dialog-overlay" id="wlPresetDialog" hidden><div class="adena-dialog" role="dialog" aria-modal="true" aria-label="Custom Window Level"><h3 id="wlPresetDialogTitle">Custom Window Level</h3><label>Nama preset<input id="wlPresetName" maxlength="60" placeholder="Contoh: CT Urologi"></label><label>Window Width (WW)<input type="number" id="wlPresetWidth" min="1" max="1000000" step="any"></label><label>Window Level (WL)<input type="number" id="wlPresetCenter" step="any"></label><div class="adena-dialog-actions"><button id="wlPresetCancel" type="button">Batal</button><button id="wlPresetSave" type="button">Simpan</button></div></div></div>
+  <div class="adena-dialog-overlay" id="capturePreviewDialog" hidden><div class="adena-dialog adena-capture-preview" role="dialog" aria-modal="true" aria-label="Pratinjau capture"><h3 id="capturePreviewTitle">Capture Preview</h3><img id="capturePreviewImage" alt="Capture preview"><div class="adena-dialog-actions"><button id="captureClosePreview" type="button">Tutup</button><button id="captureSavePng" type="button">Simpan PNG</button><button id="captureSaveJpg" type="button">Simpan JPG</button></div></div></div>
+    <script src="windowPresets.js"></script>
+  <script src="viewerCanvas.js"></script>
+  <script src="app.js"></script>
+
+
+</body>
+</html>
