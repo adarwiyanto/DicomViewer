@@ -36,11 +36,26 @@ class DicomCanvasViewer {
     this.renderRequested = false;
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(this.canvas.parentElement);
+    }
     this.installEvents();
   }
 
   resize() {
     const rect = this.canvas.parentElement.getBoundingClientRect();
+    // Hidden viewports have zero geometry; do not destroy their previous framing.
+    if (rect.width < 1 || rect.height < 1) return;
+    const nextRect = {width: rect.width, height: rect.height};
+    if (this.lastRect && (this.lastRect.width !== rect.width || this.lastRect.height !== rect.height)) {
+      const view = AdenaViewportGeometry.resizeView(this, this.lastRect, nextRect, this.image);
+      if (view) {
+        this.zoom = view.zoom; this.panX = view.panX; this.panY = view.panY;
+        this.emitZoom();
+      }
+    }
+    this.lastRect = nextRect;
     const dpr = window.devicePixelRatio || 1;
     const nextWidth = Math.max(1, Math.floor(rect.width * dpr));
     const nextHeight = Math.max(1, Math.floor(rect.height * dpr));
@@ -160,6 +175,8 @@ class DicomCanvasViewer {
   fitToScreen() {
     if (!this.image) return;
     const rect = this.canvas.parentElement.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return;
+    this.lastRect = {width:rect.width, height:rect.height};
     this.zoom = Math.min(rect.width / this.image.columns, rect.height / this.image.rows) || 1;
     this.panX = (rect.width - this.image.columns * this.zoom) / 2;
     this.panY = (rect.height - this.image.rows * this.zoom) / 2;

@@ -20,7 +20,7 @@ function sampleDicom(){
     tag(2,0x10,'UI','1.2.840.10008.1.2.1'),
     tag(8,0x16,'UI','1.2.840.10008.5.1.4.1.1.2'),tag(8,0x18,'UI','2.25.12345678901'),
     tag(8,0x20,'DA','20261224'),tag(8,0x60,'CS','CT'),tag(8,0x1030,'LO','CT ABDOMEN TEST'),
-    tag(0x10,0x10,'PN','SYNTHETIC^TEST'),tag(0x10,0x20,'LO','TEST-NOT-PATIENT'),
+    tag(0x10,0x10,'PN','SYNTHETIC^TEST'),tag(0x10,0x20,'LO','TEST-NOT-PATIENT'),tag(0x10,0x1010,'AS','035Y'),
     tag(0x20,0x0d,'UI','2.25.12345'),tag(0x20,0x0e,'UI','2.25.12346'),
     tag(0x20,0x11,'IS','1'),tag(0x20,0x13,'IS','1'),
     tag(0x28,2,'US',us(1)),tag(0x28,4,'CS','MONOCHROME2'),tag(0x28,0x10,'US',us(2)),tag(0x28,0x11,'US',us(2)),
@@ -30,7 +30,7 @@ function sampleDicom(){
 test('DICOM explicit little endian and preview values',async()=>{
   const raw=sampleDicom();
   const parsed=parseDicomBuffer(raw,{includePixelData:true});
-  assert.equal(parsed.meta.Rows,2);assert.deepEqual(Array.from(parsed.pixels),[0,100,300,1000]);
+  assert.equal(parsed.meta.Rows,2);assert.equal(parsed.meta.PatientAge,'035Y');assert.deepEqual(Array.from(parsed.pixels),[0,100,300,1000]);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'adena-preview-'));
   try {const file=path.join(dir,'test.dcm');fs.writeFileSync(file,raw);const preview=await previewFile(file);assert.match(preview.imageUrl,/^data:image\/png;base64,/);} finally {fs.rmSync(dir,{recursive:true,force:true})}
 });

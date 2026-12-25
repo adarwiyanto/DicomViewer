@@ -5,6 +5,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } = require('elec
 const { createPatientDatabaseEngine } = require('../engines/patientDatabaseEngine');
 const { createDicomEngine } = require('../engines/dicomEngine');
 const { createAiEngine } = require('../engines/aiEngine');
+const { attachFullscreenEvents, setWindowFullscreen } = require('./uiWindowController');
 let db, repo;
 // Configure Electron/Chromium writable runtime paths before app.whenReady().
 // Development and packaged builds deliberately use separate folders.
@@ -170,6 +171,9 @@ async function createWindow() {
       spellcheck: false
     }
   });
+  // Native fullscreen covers the current monitor including the taskbar.
+  // BrowserWindow and webContents are never recreated during a transition.
+  attachFullscreenEvents(win);
   win.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.maximize();
@@ -198,6 +202,11 @@ app.on('window-all-closed', () => {
 });
 
 function registerIpc() {
+  ipcMain.handle('ui:setViewerFullscreen', async (event, active) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!event.senderFrame || event.senderFrame.parent !== null) throw new Error('Viewer window unavailable');
+    return setWindowFullscreen(win, active);
+  });
   ipcMain.handle('dialog:selectFolder', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     if (result.canceled || !result.filePaths?.length) return null;

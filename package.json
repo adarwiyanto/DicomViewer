@@ -47,5 +47,8 @@
     "asarUnpack": [
       "**/*.wasm"
     ]
+  },
+  "allowScripts": {
+    "electron@31.7.7": true
   }
 }

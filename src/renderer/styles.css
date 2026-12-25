@@ -410,20 +410,7 @@ body.light .viewport .slice-scroll{accent-color:#0ea5e9}
 .patient-link{font-weight:750;text-align:left}
 
 /* Diagnostic reading fullscreen: retain series + complete viewer toolbar; hide expertise panel and app chrome only. */
-body.reading-fullscreen .topbar,
-body.reading-fullscreen .bottom-tabs,
-body.reading-fullscreen .report-panel,
-body.reading-fullscreen .report-show-button{display:none!important}
-body.reading-fullscreen .page{padding:0!important}
-body.reading-fullscreen #page-viewer{height:100vh}
-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{height:100vh!important;grid-template-columns:250px minmax(0,1fr)!important;gap:8px;padding:8px;background:#02060b}
-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout.series-hidden{grid-template-columns:minmax(0,1fr)!important}
-body.reading-fullscreen .viewer-card{border-radius:8px}
-body.reading-fullscreen .viewer-toolbar{display:flex!important;flex-wrap:wrap;overflow:visible;min-height:46px;z-index:20}
-body.reading-fullscreen .series-panel{display:block!important}
-body.reading-fullscreen .viewer-layout.series-hidden .series-panel{display:none!important}
 #btnReadingFullscreen.active{border-color:#0ea5e9;color:#0369a1;background:#e0f2fe}
-@media(max-width:980px){body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{grid-template-columns:190px minmax(0,1fr)!important}body.reading-fullscreen .viewer-layout.reading-fullscreen-layout.series-hidden{grid-template-columns:1fr!important}}
 
 
 /* Patch v0.13: compact database, unambiguous new-study status, and tidy ZIP metadata modal. */
@@ -530,8 +517,6 @@ body.reading-fullscreen .viewer-layout.series-hidden .series-panel{display:none!
 .layout-acs-option{margin-top:6px;width:100%;display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:6px;text-align:left;padding:6px;border-radius:4px;border:1px solid transparent;background:#fff;color:#17324d}.layout-acs-option:hover,.layout-acs-option.active{background:#eaf6ff;border-color:#7dd3fc}.layout-acs-option span{font-size:9px;color:#64748b}
 .viewer-grid.layout-1x1{grid-template-columns:1fr;grid-template-rows:1fr}.viewer-grid.layout-1x2{grid-template-columns:repeat(2,1fr);grid-template-rows:1fr}.viewer-grid.layout-1x3{grid-template-columns:repeat(3,1fr);grid-template-rows:1fr}.viewer-grid.layout-2x1{grid-template-columns:1fr;grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-2x2{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-2x3{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-3x1{grid-template-columns:1fr;grid-template-rows:repeat(3,1fr)}.viewer-grid.layout-3x2{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(3,1fr)}.viewer-grid.layout-3x3{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}
 .viewport-title{height:20px!important;padding:0 5px!important;font:8.5px/1.05 Consolas,monospace!important;gap:4px!important}.vp-series{max-width:76%!important;font-size:8.5px!important}.vp-plane{font-size:8.5px!important}.viewport .canvas-wrap{height:calc(100% - 20px)!important}
-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{grid-template-columns:118px minmax(0,1fr)!important}
-body.reading-fullscreen .viewer-toolbar{flex-wrap:nowrap!important;min-height:38px!important}
 @media(max-width:1250px){.viewer-layout.viewer-layout-full{grid-template-columns:118px minmax(480px,1fr) var(--report-panel-width,310px)}.viewer-layout.report-hidden{grid-template-columns:118px minmax(480px,1fr)}}
 
 
@@ -614,7 +599,6 @@ body.ct-cardiac-mode .series-panel #generalSeriesSidebar{display:none!important}
 .cardiac-raw-data-drawer{position:absolute;inset:0;z-index:5;background:#f8fbfe;display:flex;flex-direction:column}.cardiac-raw-data-drawer[hidden]{display:none!important}
 .cardiac-data-head{height:39px;padding:6px 7px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cfe2f0;background:#edf7fd;color:#173e5d;font-size:10px}.cardiac-data-head button{width:23px;height:23px;border:1px solid #b8d5e8;border-radius:4px;background:#fff;color:#315b78;font-size:15px;line-height:1;cursor:pointer}
 .cardiac-series-list{padding:5px;overflow:auto;display:flex;flex-direction:column;gap:3px}.cardiac-data-row{display:flex;align-items:center;justify-content:space-between;gap:5px;width:100%;padding:6px;border:1px solid #d7e6f1;border-radius:4px;background:#fff;color:#38556b;text-align:left;cursor:pointer}.cardiac-data-row span{font-size:8.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cardiac-data-row small{font-size:7.5px;color:#7a8d9c;white-space:nowrap}.cardiac-data-row:hover,.cardiac-data-row.active{border-color:#38bdf8;background:#eaf8ff}
-body.ct-cardiac-mode.reading-fullscreen .viewer-layout{grid-template-columns:188px minmax(0,1fr)!important}
 @media(max-width:1100px){body.ct-cardiac-mode .viewer-layout{grid-template-columns:170px minmax(520px,1fr) var(--report-panel-width,300px)!important}}
 
 /* Patch v2.4: cardiac workflow must never appear outside an explicitly selected CT Cardiac study. */
@@ -830,7 +814,6 @@ body,.shell,.workspace{background:#0e141e!important;color:#e8edf5!important}
 #viewerLayout .series-thumb{background:#182533!important;color:#e2e8f0!important;border-color:#f99a16!important}
 @media(max-width:1250px){.workstation-layout{--worklist-width:340px}#viewerLayout.viewer-layout{grid-template-columns:82px minmax(0,1fr) var(--report-panel-width,235px)!important}#viewerLayout.report-hidden{grid-template-columns:82px minmax(0,1fr)!important}.viewer-toolbar b,.viewer-toolbar small{display:none!important}}
 @media(max-width:870px){.workstation-layout{--worklist-width:300px}#viewerLayout.viewer-layout{grid-template-columns:68px minmax(0,1fr)!important}#viewerLayout .report-panel{display:none!important}#viewerLayout.report-hidden{grid-template-columns:68px minmax(0,1fr)!important}.patient-preview{padding:6px!important}}
-body.reading-fullscreen .workstation-layout{display:block!important}body.reading-fullscreen .patient-db-grid,body.reading-fullscreen .worklist-resize-handle{display:none!important}body.reading-fullscreen #viewerLayout{height:100vh!important}
 
 /* === Adena 2026-11-20: unified dark viewer / series surface ===
    Scoped to the workstation to avoid changing the DICOM canvas or other pages. */
@@ -957,7 +940,6 @@ body,.shell,.workspace{background:#111214!important;color:#e8e8e8!important}
 .draft-actions{display:flex;gap:4px;flex-wrap:wrap}.draft-actions button,.draft-actions select{background:#292a2d;color:#eee;border:1px solid #454545;padding:7px;font-size:11px;min-width:0}
 #viewerLayout .report-panel.show-draft>:is(.ai-mode-select,.ai-scope-toolbar,.ai-chat-messages,.ai-chat-new-message-notice,.ai-chat-progress,.ai-chat-quick-actions,.ai-chat-composer,.ai-chat-footer-actions){display:none!important}
 @media(max-width:1250px){.workstation-layout{--worklist-width:275px}.topbar{gap:8px!important}.bottom-tabs .nav-item{padding:9px 9px!important}}
-body.reading-fullscreen #viewerLayout.viewer-layout{grid-template-columns:1fr!important}
 #viewerLayout .report-panel .report-meta{background:#292a2d!important;color:#d9d9d9!important;border-color:#414244!important}
 #viewerLayout .report-panel .report-window-buttons button,#viewerLayout .report-panel .ai-mic-button{background:#2b2c2f!important;color:#ccc!important;border-color:#454545!important}
 #viewerLayout .report-panel .ai-chat-empty b,#viewerLayout .report-panel #aiActiveProviderLabel{color:#e6a66b!important}

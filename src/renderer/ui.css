@@ -1,0 +1,68 @@
+/* UI Engine presentation layer. Loaded after legacy styles.css.
+   Selectors remain scoped to the workstation; engines and clinical tool logic
+   are not coupled to density, colors, fullscreen or panel widths. */
+#workstationLayout { --worklist-width: clamp(300px, 24vw, 365px); gap: 4px !important; }
+#patientWorklist .patient-preview { padding: 5px !important; gap: 5px !important; }
+#patientWorklist .worklist-heading { font-size: 13px !important; padding: 2px 3px !important; min-height: 25px; }
+#patientWorklist .worklist-heading button { font-size: 11px; padding: 3px 6px; }
+#patientWorklist .top-actions { gap: 3px !important; }
+#patientWorklist .top-actions button { font-size: 10px !important; padding: 3px 4px !important; min-height: 25px; }
+#patientWorklist .worklist-search-area .global-search { min-height: 27px !important; height: 27px !important; padding: 4px 7px !important; font-size: 12px; }
+#patientWorklist .database-controls { gap: 3px !important; }
+#patientWorklist .database-controls .period-filter { flex: 1 1 24%; font-size: 10px !important; line-height: 1.1; gap: 2px !important; }
+#patientWorklist .database-controls .period-filter select,
+#patientWorklist .database-controls #patientReadFilter { height: 25px !important; min-height: 25px !important; padding: 2px 4px !important; font-size: 11px !important; border-radius: 4px !important; }
+#patientWorklist .database-controls #patientReadFilter { flex: 1 1 100%; }
+#patientWorklist .worklist-stats { gap: 3px; margin: 1px 0; }
+#patientWorklist .count-card { flex-direction: row; justify-content: space-between; gap: 3px; padding: 4px 5px; min-height: 24px; }
+#patientWorklist .count-card small { font-size: 10px; white-space: nowrap; }
+#patientWorklist .count-card b { font-size: 12px; line-height: 1.1; font-weight: 650; }
+#patientWorklist .worklist-bulk { flex: 1; min-width: 0; width: auto; font-size: 10px; gap: 3px; }
+#patientWorklist #btnDeletePatients { padding: 3px 5px !important; font-size: 10px !important; min-height: 24px; }
+#patientWorklist .patient-table-wrap { overflow: auto !important; }
+#patientWorklist #patientsTable { width: 100% !important; min-width: var(--patient-table-min,348px) !important; table-layout: fixed !important; }
+#patientWorklist #patientsTable th { position: sticky !important; top: 0; height: 26px; padding: 4px 6px !important; font-size: 11px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#patientWorklist #patientsTable th:nth-child(n) { width: auto !important; }
+#patientWorklist #patientsTable td:nth-child(n) { min-width: 0 !important; max-width: none; }
+#patientWorklist #patientsTable th .column-grip { position: absolute; width: 7px; right: 0; top: 0; bottom: 0; cursor: col-resize; touch-action: none; border-right: 1px solid #48494b; }
+#patientWorklist #patientsTable th .column-grip:hover, #patientWorklist #patientsTable th .column-grip:focus { background: #ef810d; outline: none; }
+#patientWorklist #patientsTable tr.worklist-patient-row { height: 32px !important; }
+#patientWorklist #patientsTable tr.worklist-patient-row td { padding: 2px 5px !important; font-size: 11px !important; line-height: 13px; overflow: hidden; }
+#patientWorklist .patient-primary-text { gap: 0 !important; }
+#patientWorklist .patient-primary-text b, #patientWorklist .patient-exam b { font-size: 11px !important; font-weight: 600; line-height: 13px; }
+#patientWorklist .patient-primary-text small, #patientWorklist .patient-exam small { display: block; margin: 0 !important; font-size: 10px !important; line-height: 12px; white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; }
+#patientWorklist .patient-check, #patientWorklist .worklist-bulk input { width: 12px !important; height: 12px !important; margin: 0; }
+#patientWorklist .patient-cell-status { gap: 3px; justify-content: center; }
+#patientWorklist .study-details { display: block; padding: 5px 6px; }
+#patientWorklist .study-details summary { cursor: pointer; font-size: 11px; font-weight: 600; }
+#patientWorklist .study-details-content { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; max-height: 160px; overflow: auto; }
+#patientWorklist .study-details:not([open]) .study-details-content { display: none; }
+#patientWorklist .database-mini-stats { padding: 2px 3px !important; font-size: 10px !important; }
+#worklistResizeHandle, #reportResizeHandle { touch-action: none; }
+#viewerLayout .study-identity-bar { padding: 4px 8px !important; min-height: 40px !important; }
+#viewerLayout .study-identity-bar #activePatientIdentity { font-size: 12px !important; }
+#viewerLayout .study-identity-bar #activeStudyIdentity { font-size: 11px !important; }
+#viewerLayout .viewport .overlay { font-size: clamp(9px, .74vw, 12px) !important; line-height: 1.2; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+#viewerLayout .viewport .overlay.tl { max-width: 66%; white-space: pre-line; overflow-wrap: anywhere; }
+#viewerLayout .viewport .overlay.tr { max-width: 31%; }
+/* True native diagnostic fullscreen. Use a dedicated class, independent of old
+   reading-fullscreen rules. No DOM reparenting, no new viewer instance. */
+body.ui-dicom-fullscreen { padding: 0 !important; margin: 0 !important; overflow: hidden !important; background: #000 !important; }
+body.ui-dicom-fullscreen .shell.shell-bottom-nav, body.ui-dicom-fullscreen .workspace,
+body.ui-dicom-fullscreen #page-viewer, body.ui-dicom-fullscreen #workstationLayout { height: 100vh !important; width: 100vw !important; padding: 0 !important; margin: 0 !important; overflow: hidden !important; }
+body.ui-dicom-fullscreen :is(.topbar,.bottom-tabs,#patientWorklist,#worklistResizeHandle,#reportPanel,#btnShowReportPanel,#btnAi,#importProgressToast) { display: none !important; }
+body.ui-dicom-fullscreen #viewerLayout.viewer-layout {
+  display: grid !important; position: fixed !important; inset: 0; z-index: 30;
+  height: 100vh !important; width: 100vw !important; min-height: 0 !important; min-width: 0 !important;
+  padding: 0 !important; margin: 0 !important; gap: 2px !important;
+  grid-template-columns: 108px minmax(0,1fr) !important; grid-template-rows: minmax(0,1fr);
+  background: #000 !important;
+}
+body.ui-dicom-fullscreen #viewerLayout.viewer-layout.series-hidden { grid-template-columns: minmax(0,1fr) !important; }
+body.ui-dicom-fullscreen.ct-cardiac-mode #viewerLayout.viewer-layout { grid-template-columns: 188px minmax(0,1fr) !important; }
+body.ui-dicom-fullscreen #viewerLayout.viewer-layout:not(.series-hidden) #leftSidebarPanel { display: block !important; grid-column: 1; }
+body.ui-dicom-fullscreen #viewerLayout.viewer-layout.series-hidden #leftSidebarPanel { display: none !important; }
+body.ui-dicom-fullscreen #viewerLayout .viewer-card { grid-column: 2; grid-row: 1; border-radius: 0 !important; min-width: 0 !important; min-height: 0 !important; }
+body.ui-dicom-fullscreen #viewerLayout.series-hidden .viewer-card { grid-column: 1; }
+body.ui-dicom-fullscreen #viewerLayout .viewer-toolbar { min-height: 36px !important; flex-wrap: nowrap !important; overflow-x: auto !important; }
+body.ui-dicom-fullscreen #viewerLayout .viewer-status { min-height: 22px !important; }

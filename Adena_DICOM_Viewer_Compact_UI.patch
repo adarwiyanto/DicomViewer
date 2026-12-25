@@ -1,0 +1,1175 @@
+diff --git a/docs/UI_ENGINE.md b/docs/UI_ENGINE.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4941269af19e7ce804cdd711e2502013cdbe5ec2
+--- /dev/null
++++ b/docs/UI_ENGINE.md
+@@ -0,0 +1,56 @@
++# UI Engine – Compact Diagnostic Workstation (v2.8.0 baseline)
++
++## Audit and implementation
++The source baseline was matched to `main` commit `7ac0022a166e9e0d44a6e4199afb98ce764ca9ed`.
++Before the changes, the renderer held both presentation and workflow state.
++Fullscreen used the HTML document API with overlapping CSS rules; both worklist
++and chat resize called `fitToScreen()`, resetting manual view framing. Patient
++age was not in the DICOM tag dictionary, and the viewport used birth date
++instead of age.
++
++- UI/presentation: `src/engines/uiEngine.js` owns fullscreen state, panel
++  appearance/sizing, worklist rendering, counts, study identity, and details.
++  Compact styling lives in `src/renderer/ui.css`; legacy styling stays separate.
++- Native window: `src/main/uiWindowController.js` uses the existing
++  BrowserWindow. Two narrowly scoped IPC channels report confirmed native
++  fullscreen and request a boolean state. No renderer reinitialization.
++- Application controller: `src/renderer/app.js` provides snapshots and commands;
++  active study, AI/report workflow, DICOM tool handlers remain where they were.
++- DICOM framing: `src/dicom/viewportGeometry.js` is a pure geometry function.
++  Resizing preserves manually chosen zoom and the image center coordinate.
++  Auto-fit adapts to the size. Canvas geometry is observed, not reloaded.
++- DICOM tags now include (0010,1010) Patient Age (AS); fallback is valid birth
++  date and study date. Missing metadata remains explicitly unavailable.
++- Database/AI engine code, storage, report schema, and DICOM pixel decoder
++  algorithms are unchanged. Legacy renderer still has additional visual/tool
++  logic: this is targeted separation for the agreed workstation features,
++  not a full rewrite of every UI view.
++
++## Fullscreen acceptance test (Windows 10/11)
++1. Open a local synthetic/deidentified study in a regular window and maximize.
++2. Verify compact worklist, filter/search, checkbox, column drag, patient
++   switching, study selection, and collapsible detail. Verify AI and report tabs.
++3. Select a series; verify patient ID/name, age/sex and study description in
++   the viewport. Repeat with a different study and missing Age/Study Date.
++4. Set manual zoom, pan, window level, active slice, and create a measurement;
++   open AI chat and an unsaved draft.
++5. Click Full/F11. Verify only native diagnostic viewer, its toolbar, series,
++   overlays and tools occupy the current monitor. The Windows title bar,
++   taskbar, worklist, AI/report panel and application navigation are absent.
++6. Press Escape, or click Exit. Verify prior layout, manual zoom/pan, active
++   slice, window level, measurements, draft, conversation and panel state.
++7. Repeat with series hidden, AI hidden/maximized, 1x1/2x2/ACS, CT Cardiac and
++   a running AI request. Ensure AI responses are not marked seen while hidden.
++8. Move to a second monitor first, then repeat fullscreen and restore; verify
++   the other monitor is unaffected and DPI/resolution changes are handled.
++
++## Verification
++`npm test`: baseline 4 tests passed; updated suite 9 tests passed, covering
++DICOM parser/decoder, import, isolated reports, consent and AI templates,
++metadata, round-trip view geometry, fullscreen state transitions and mocked
++native window events. `git diff --check` and JavaScript syntax checks pass.
++Live GUI smoke testing was attempted but the available execution environment
++has no usable Chromium/Electron GUI executable. Native Windows/taskbar,
++multi-monitor, manual visual review and live provider behavior remain
++acceptance tests before release. No change to database schema or deployed
++Windows installation.
+diff --git a/src/dicom/dicomReader.js b/src/dicom/dicomReader.js
+index 6850bf01f99b393f2ec54b58fb9cac19b8d3c7a2..6789eabe566a923e1f3142ac4b745be7c7b6c6f3 100644
+--- a/src/dicom/dicomReader.js
++++ b/src/dicom/dicomReader.js
+@@ -45,6 +45,7 @@ const TAG_VR = {
+   '0010,0020': 'LO',
+   '0010,0030': 'DA',
+   '0010,0040': 'CS',
++  '0010,1010': 'AS',
+   '0018,0015': 'CS',
+   '0018,0050': 'DS',
+   '0018,1030': 'LO',
+diff --git a/src/dicom/dicomTags.js b/src/dicom/dicomTags.js
+index e6859ff2e46ee731b7e3810e89f16e43730d3a0e..c37bb39343cbe20120905a3fcea5c82e6741600c 100644
+--- a/src/dicom/dicomTags.js
++++ b/src/dicom/dicomTags.js
+@@ -17,6 +17,7 @@ const TAGS = {
+   '0010,0020': 'PatientID',
+   '0010,0030': 'PatientBirthDate',
+   '0010,0040': 'PatientSex',
++  '0010,1010': 'PatientAge',
+   '0018,0015': 'BodyPartExamined',
+   '0018,0050': 'SliceThickness',
+   '0018,1030': 'ProtocolName',
+diff --git a/src/dicom/viewportGeometry.js b/src/dicom/viewportGeometry.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd2bd08f203128b60ba164e472374f862bf0e603
+--- /dev/null
++++ b/src/dicom/viewportGeometry.js
+@@ -0,0 +1,21 @@
++/* Pure DICOM viewport framing; independent of the UI layout controller. */
++(function(root,factory){
++  const api=factory();
++  if(typeof module==='object'&&module.exports) module.exports=api;
++  else root.AdenaViewportGeometry=api;
++})(typeof globalThis!=='undefined'?globalThis:this,function(){
++  // Migrate layout without reinitializing the viewport. Keep manual zoom and the
++  // same image coordinate at the center; auto-fit stays auto-fit.
++  function resizeView(view, previous, next, image) {
++    if (!image || !previous?.width || !previous?.height || !next.width || !next.height) return null;
++    const oldFit = Math.min(previous.width / image.columns, previous.height / image.rows);
++    const centered = Math.abs(view.panX-(previous.width-image.columns*view.zoom)/2)<0.5 &&
++                     Math.abs(view.panY-(previous.height-image.rows*view.zoom)/2)<0.5;
++    if (centered && Math.abs(view.zoom-oldFit)<1e-6) {
++      const zoom = Math.min(next.width/image.columns, next.height/image.rows);
++      return {zoom, panX:(next.width-image.columns*zoom)/2, panY:(next.height-image.rows*zoom)/2};
++    }
++    return {zoom:view.zoom, panX:view.panX+(next.width-previous.width)/2, panY:view.panY+(next.height-previous.height)/2};
++  }
++  return {resizeView};
++});
+diff --git a/src/engines/uiEngine.js b/src/engines/uiEngine.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4703aa790da5d3bf2467a3fd19e1897990a17980
+--- /dev/null
++++ b/src/engines/uiEngine.js
+@@ -0,0 +1,275 @@
++/* Presentation-only engine. The application supplies snapshots and commands;
++   no database, DICOM decoding, AI provider or study mutation is performed here. */
++(function (root, factory) {
++  const api = factory();
++  if (typeof module === 'object' && module.exports) module.exports = api;
++  else root.AdenaUiEngine = api;
++})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
++  'use strict';
++  const text = value => String(value ?? '').trim();
++  const first = (...values) => values.map(text).find(Boolean) || '';
++  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
++  function parseDate(value) {
++    const raw = text(value).replace(/-/g, '');
++    if (!/^\d{8}$/.test(raw)) return null;
++    const y = +raw.slice(0, 4), m = +raw.slice(4, 6), d = +raw.slice(6);
++    const date = new Date(Date.UTC(y, m - 1, d));
++    return date.getUTCFullYear() === y && date.getUTCMonth()+1 === m && date.getUTCDate() === d ? { y, m, d, date } : null;
++  }
++  function dateLabel(value) {
++    const date = parseDate(value);
++    return date ? [date.y, String(date.m).padStart(2, '0'), String(date.d).padStart(2, '0')].join('-') : '-';
++  }
++  function ageLabel(age, birth, examination) {
++    const match = text(age).toUpperCase().match(/^(\d{3})([DWMY])$/);
++    if (match) return Number(match[1]) + ' ' + ({D:'hari', W:'minggu', M:'bulan', Y:'tahun'})[match[2]];
++    const b = parseDate(birth), s = parseDate(examination);
++    if (!b || !s || s.date < b.date) return 'Usia tidak tersedia';
++    let years = s.y - b.y;
++    if (s.m < b.m || (s.m === b.m && s.d < b.d)) years--;
++    if (years > 0) return years + ' tahun';
++    let months = (s.y-b.y)*12+s.m-b.m-(s.d<b.d ? 1:0);
++    return months > 0 ? months + ' bulan' : Math.floor((s.date-b.date)/86400000) + ' hari';
++  }
++  function sexLabel(value) {
++    return ({M:'Laki-laki', F:'Perempuan', O:'Lainnya'})[text(value).toUpperCase()] || 'Jenis kelamin tidak tersedia';
++  }
++  function identity(study, meta = {}) {
++    if (!study) return null;
++    // Never mix instance metadata from an explicitly different study/patient.
++    if ((meta.StudyInstanceUID && study.study_instance_uid && text(meta.StudyInstanceUID) !== text(study.study_instance_uid)) ||
++        (meta.PatientID && study.patient_id && text(meta.PatientID) !== text(study.patient_id))) meta = {};
++    const studyDate = first(meta.StudyDate, study.study_date);
++    const modality = first(meta.Modality, study.modality_summary);
++    const exam = first(meta.StudyDescription, study.study_description, study.exam_type,
++      [modality, meta.BodyPartExamined].filter(Boolean).join(' ')) || 'Pemeriksaan tidak tersedia';
++    return {
++      name: first(study.patient_name, meta.PatientName) || 'Nama tidak tersedia',
++      id: first(study.patient_id, meta.PatientID) || '-',
++      age: ageLabel(meta.PatientAge, first(meta.PatientBirthDate, study.patient_birth_date), studyDate),
++      sex: sexLabel(first(meta.PatientSex, study.patient_sex)),
++      exam, date: dateLabel(studyDate), accession: first(study.accession_number, meta.AccessionNumber) || '-'
++    };
++  }
++  function patientOverlay(study, meta) {
++    const info = identity(study, meta);
++    return info ? [info.name, 'ID: '+info.id, info.age+' | '+info.sex, info.exam].join('\n') : '';
++  }
++  function createFullscreenController({setNative, subscribe, onChange, onError = () => {}}) {
++    let active = false, desired = false, inFlight = null;
++    const apply = value => {
++      active = !!value;
++      if (!inFlight) desired = active;
++      onChange(active);
++    };
++    const unsubscribe = subscribe?.(apply);
++    async function reconcile() {
++      try {
++        while (active !== desired) {
++          const target = desired;
++          const actual = await setNative(target);
++          if (typeof actual !== 'boolean') throw new Error('Status fullscreen tidak valid.');
++          apply(actual);
++          if (actual !== target) throw new Error('Sistem tidak dapat mengubah fullscreen.');
++        }
++      } catch (error) { desired = active; onError(error); }
++      finally { inFlight = null; }
++      return active;
++    }
++    return {
++      get active() { return active; },
++      toggle(force) {
++        desired = typeof force === 'boolean' ? force : !desired;
++        if (!inFlight) inFlight = Promise.resolve().then(reconcile);
++        return inFlight;
++      },
++      dispose() { unsubscribe?.(); }
++    };
++  }
++  function createUiEngine({document, storage, api, onLayoutChange, onError, canEnterFullscreen}) {
++    const byId = id => document.getElementById(id);
++    const layout = byId('workstationLayout'), viewer = byId('viewerLayout'), button = byId('btnReadingFullscreen');
++    const storeGet = key => { try { return storage.getItem(key); } catch (_) { return null; } };
++    const storeSet = (key, value) => { try { storage.setItem(key, value); } catch (_) {} };
++    const fullscreen = createFullscreenController({
++      setNative: api.setViewerFullscreen,
++      subscribe: api.onViewerFullscreenChanged,
++      onChange(active) {
++        document.body.classList.toggle('ui-dicom-fullscreen', active);
++        button.classList.toggle('active', active);
++        button.setAttribute('aria-pressed', String(active));
++        button.title = active ? 'Keluar fullscreen DICOM (Esc)' : 'Fullscreen hanya DICOM Viewer (F11)';
++        button.querySelector('b').textContent = active ? 'Exit' : 'Full';
++        button.querySelector('small').textContent = active ? 'Esc' : 'F11';
++        onLayoutChange();
++      },
++      onError
++    });
++    function toggleFullscreen(force) {
++      if (!fullscreen.active && force !== false && !canEnterFullscreen()) return Promise.resolve(false);
++      return fullscreen.toggle(force);
++    }
++    // Capture F11 before text inputs or legacy tool handlers consume it.
++    document.addEventListener('keydown', event => {
++      if (event.key === 'F11' && !event.repeat) {
++        event.preventDefault(); event.stopPropagation(); toggleFullscreen();
++      }
++      if (event.key === 'Escape' && fullscreen.active) {
++        event.preventDefault(); toggleFullscreen(false);
++      }
++    }, true);
++    function applySeries({cardiac, hidden, dataVisible}) {
++      viewer.classList.toggle('series-hidden', !cardiac && hidden);
++      viewer.classList.toggle('cardiac-data-open', cardiac && dataVisible);
++      byId('cardiacRawDataDrawer').hidden = !(cardiac && dataVisible);
++      const toggle = byId('btnToggleSeries');
++      toggle.querySelector('b').textContent = cardiac ? 'Data' : 'Series';
++      toggle.querySelector('small').textContent = cardiac ? (dataVisible ? 'Close' : 'Open') : (hidden ? 'Show' : 'Hide');
++      toggle.title = cardiac ? 'Buka/tutup data series mentah' : 'Sembunyikan/tampilkan series';
++      onLayoutChange();
++    }
++    function panelMaximized(maximized) {
++      viewer.classList.toggle('report-maximized', maximized);
++      byId('reportPanel').classList.toggle('is-maximized', maximized);
++      const btn = byId('btnMaximizeReportPanel');
++      btn.textContent = maximized ? '❐' : '⛶';
++      btn.title = maximized ? 'Restore AI Chat' : 'Maximize AI Chat';
++      btn.setAttribute('aria-label', btn.title);
++      onLayoutChange();
++    }
++    function panelHidden(hidden) {
++      viewer.classList.toggle('report-hidden', hidden);
++      byId('reportPanel').hidden = hidden;
++      byId('btnShowReportPanel').hidden = !hidden;
++      onLayoutChange();
++    }
++    function bindPanelSizing() {
++      const grip = byId('worklistResizeHandle'), hide = byId('btnCollapseWorklist');
++      const reportGrip = byId('reportResizeHandle');
++      const setWorklist = width => {
++        const next = clamp(Math.round(width), 280, 620);
++        layout.style.setProperty('--worklist-width', next+'px');
++        storeSet('adena.worklistWidth', next);
++        onLayoutChange();
++      };
++      const setReport = width => {
++        const next = clamp(Math.round(width), 260, Math.max(260, Math.min(680, viewer.clientWidth-220)));
++        viewer.style.setProperty('--report-panel-width', next+'px');
++        storeSet('adena.reportWidth', next);
++        onLayoutChange();
++      };
++      if (Number(storeGet('adena.worklistWidth')) >= 280) setWorklist(Number(storeGet('adena.worklistWidth')));
++      if (Number(storeGet('adena.reportWidth')) >= 260) setReport(Number(storeGet('adena.reportWidth')));
++      const bind = (element, move, keyboard, eligible = () => true) => {
++        element.addEventListener('pointerdown', event => {
++          if (!eligible() || event.button !== 0) return;
++          event.preventDefault(); element.setPointerCapture(event.pointerId);
++        });
++        element.addEventListener('pointermove', event => {
++          if (element.hasPointerCapture(event.pointerId) && eligible()) move(event);
++        });
++        element.addEventListener('keydown', event => {
++          if (!eligible() || !['ArrowLeft','ArrowRight'].includes(event.key)) return;
++          event.preventDefault(); keyboard(event.key === 'ArrowLeft' ? -20 : 20);
++        });
++      };
++      bind(grip, event => setWorklist(event.clientX-layout.getBoundingClientRect().left),
++        delta => setWorklist(byId('patientWorklist').getBoundingClientRect().width+delta),
++        () => !layout.classList.contains('worklist-collapsed') && !fullscreen.active);
++      bind(reportGrip, event => { panelMaximized(false); setReport(viewer.getBoundingClientRect().right-event.clientX); },
++        delta => { panelMaximized(false); setReport(byId('reportPanel').getBoundingClientRect().width-delta); },
++        () => !fullscreen.active);
++      hide.addEventListener('click', () => {
++        const collapsed = layout.classList.toggle('worklist-collapsed');
++        hide.textContent = collapsed ? '❯❯' : '❮❮';
++        hide.title = collapsed ? 'Tampilkan daftar pasien' : 'Sembunyikan daftar pasien';
++        hide.setAttribute('aria-expanded', String(!collapsed));
++        onLayoutChange();
++      });
++    }
++    const table = byId('patientsTable');
++    const defaults = [36, 120, 112, 80];
++    let widths = defaults.slice();
++    try {
++      const saved = JSON.parse(storeGet('adena.worklistColumns') || 'null');
++      if (Array.isArray(saved) && saved.length === 4 && saved.every(n => Number.isFinite(n) && n >= 32 && n <= 500)) widths = saved;
++    } catch (_) {}
++    const columns = ['Status', 'Pasien / ID', 'Pemeriksaan', 'Tanggal'];
++    function renderWorklist(rows, commands) {
++      const doc = document;
++      const colgroup = doc.createElement('colgroup');
++      const thead = doc.createElement('thead'), header = doc.createElement('tr'), tbody = doc.createElement('tbody');
++      const cols = columns.map((name, i) => {
++        const col = doc.createElement('col'); colgroup.appendChild(col);
++        const th = doc.createElement('th'); th.scope = 'col'; th.textContent = i === 0 ? '' : name; th.title = name;
++        const grip = doc.createElement('span'); grip.className = 'column-grip'; grip.tabIndex = 0;
++        grip.setAttribute('role','separator'); grip.setAttribute('aria-label','Ubah lebar kolom '+name);
++        const adjust = next => { widths[i] = clamp(Math.round(next), i === 0 ? 32 : 55, 500); syncWidths(); storeSet('adena.worklistColumns', JSON.stringify(widths)); };
++        let start;
++        grip.addEventListener('pointerdown', e => { if(e.button!==0)return; e.preventDefault(); e.stopPropagation(); start={x:e.clientX,w:col.getBoundingClientRect().width}; grip.setPointerCapture(e.pointerId); });
++        grip.addEventListener('pointermove', e => { if (grip.hasPointerCapture(e.pointerId) && start) adjust(start.w+e.clientX-start.x); });
++        grip.addEventListener('keydown', e => { if (!['ArrowLeft','ArrowRight'].includes(e.key)) return; e.preventDefault(); adjust(col.getBoundingClientRect().width+(e.key==='ArrowLeft'?-10:10)); });
++        th.appendChild(grip); header.appendChild(th);
++        return col;
++      });
++      function syncWidths() { cols.forEach((col,i)=>col.style.width=widths[i]+'px'); table.style.setProperty('--patient-table-min', widths.reduce((a,b)=>a+b,0)+'px'); }
++      thead.appendChild(header);
++      table.replaceChildren(colgroup,thead,tbody);
++      syncWidths();
++      if (!rows.length) {
++        const row=tbody.insertRow(), td=row.insertCell(); td.colSpan=4; td.className='muted'; td.textContent='Tidak ada pasien sesuai filter.'; return;
++      }
++      for (const data of rows) {
++        const row=tbody.insertRow();
++        row.className=['worklist-patient-row',data.selected?'selected':'',data.status==='new'?'patient-new':'',data.active?'active-patient-row':''].filter(Boolean).join(' ');
++        row.dataset.patientId=String(data.id); row.tabIndex=0;
++        const status=row.insertCell(), controls=doc.createElement('div'); controls.className='patient-cell-status';
++        const check=doc.createElement('input'); check.type='checkbox'; check.className='patient-check'; check.checked=data.selected;
++        check.setAttribute('aria-label','Pilih '+data.name);
++        const dot=doc.createElement('span'); dot.className='status-dot '+data.status; dot.title=data.statusText;
++        controls.append(check,dot); status.appendChild(controls);
++        const patient=row.insertCell(), patientText=doc.createElement('div'); patientText.className='patient-primary-text'; patient.appendChild(patientText);
++        const line=(target,tag,value)=>{ const el=doc.createElement(tag); el.textContent=value; el.title=value; target.appendChild(el); };
++        line(patientText,'b',data.name); line(patientText,'small',data.patientId);
++        const exam=row.insertCell(); exam.className='patient-exam'; line(exam,'b',data.modality); line(exam,'small',data.exam);
++        const date=row.insertCell(); date.className='patient-exam'; line(date,'small',data.date);
++        check.addEventListener('click', event=>{event.stopPropagation(); commands.select(data.id,check.checked); row.classList.toggle('selected',check.checked);});
++        row.addEventListener('click',()=>commands.open(data.id));
++        row.addEventListener('keydown',e=>{if(e.target===row && e.key==='Enter'){e.preventDefault();commands.open(data.id);}});
++      }
++    }
++    function renderIdentity(study, meta) {
++      const info = identity(study, meta);
++      const patient = byId('activePatientIdentity'), details = byId('activeStudyIdentity');
++      patient.textContent = info ? info.name+' · ID: '+info.id+' · '+info.age+' · '+info.sex : 'Pilih pasien dari database';
++      details.textContent = info ? info.exam+' · '+info.date+' · Acc: '+info.accession : '';
++      patient.title=patient.textContent; details.title=details.textContent;
++    }
++    function renderCounts({total, fresh, opened}) {
++      const target = byId('worklistStats');
++      const make=(label,value,cls)=>{
++        const card=document.createElement('div');card.className='count-card '+cls;
++        const small=document.createElement('small');small.textContent=label;
++        const bold=document.createElement('b');bold.textContent=String(value);
++        card.append(small,bold);return card;
++      };
++      target.replaceChildren(make('Total',total,''),make('Baru',fresh,'count-new'),make('Dibuka',opened,'count-read'));
++    }
++    function renderStudyDetails(study, meta, studies, seriesCount) {
++      const info=identity(study,meta), detail=byId('studyDetail'), picker=byId('studyPicker');
++      if (!info) detail.textContent='Belum ada studi dipilih.';
++      else {
++        const make=(tag,content)=>{const el=document.createElement(tag);el.textContent=content;return el;};
++        detail.replaceChildren(make('b',info.name),make('span','ID: '+info.id+' · '+info.age+' · '+info.sex),
++          make('span',info.exam),make('span',info.date+' · '+seriesCount+' series'));
++      }
++      const choices=studies.map(row=>{const option=document.createElement('option');option.value=String(row.id);option.textContent=dateLabel(row.study_date)+' · '+first(row.study_description,row.modality_summary,'Study');return option;});
++      if(!choices.length){const option=document.createElement('option');option.textContent='Belum ada pasien';option.value='';choices.push(option);}
++      picker.replaceChildren(...choices);
++      picker.disabled=!study || !studies.length;picker.value=study?String(study.id):'';
++      for (const id of ['btnDetailViewer','btnDetailReport','btnDetailExport']) byId(id).disabled=!study;
++    }
++    return {fullscreen, toggleFullscreen, applySeries, panelMaximized, panelHidden, bindPanelSizing, renderWorklist, renderIdentity, renderCounts, renderStudyDetails};
++  }
++  return {identity, patientOverlay, ageLabel, sexLabel, dateLabel, createFullscreenController, createUiEngine};
++});
+diff --git a/src/main/main.js b/src/main/main.js
+index e86d2a4fbd0a8d21be9bed1b1078da7c08f9c1d8..11277012a008bbdd7f2639c87a6386a32b07f70d 100644
+--- a/src/main/main.js
++++ b/src/main/main.js
+@@ -5,6 +5,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage } = require('elec
+ const { createPatientDatabaseEngine } = require('../engines/patientDatabaseEngine');
+ const { createDicomEngine } = require('../engines/dicomEngine');
+ const { createAiEngine } = require('../engines/aiEngine');
++const { attachFullscreenEvents, setWindowFullscreen } = require('./uiWindowController');
+ let db, repo;
+ // Configure Electron/Chromium writable runtime paths before app.whenReady().
+ // Development and packaged builds deliberately use separate folders.
+@@ -170,6 +171,9 @@ async function createWindow() {
+       spellcheck: false
+     }
+   });
++  // Native fullscreen covers the current monitor including the taskbar.
++  // BrowserWindow and webContents are never recreated during a transition.
++  attachFullscreenEvents(win);
+   win.webContents.setWindowOpenHandler(() => ({ action:'deny' }));
+   win.webContents.on('will-navigate', event => event.preventDefault());
+   win.maximize();
+@@ -198,6 +202,11 @@ app.on('window-all-closed', () => {
+ });
+ 
+ function registerIpc() {
++  ipcMain.handle('ui:setViewerFullscreen', async (event, active) => {
++    const win = BrowserWindow.fromWebContents(event.sender);
++    if (!event.senderFrame || event.senderFrame.parent !== null) throw new Error('Viewer window unavailable');
++    return setWindowFullscreen(win, active);
++  });
+   ipcMain.handle('dialog:selectFolder', async () => {
+     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+     if (result.canceled || !result.filePaths?.length) return null;
+diff --git a/src/main/preload.js b/src/main/preload.js
+index 510a403d2b2daa641e947a5622774b63aedc56b0..5e21966908efafeef2a4dd359075fceb26ddcc91 100644
+--- a/src/main/preload.js
++++ b/src/main/preload.js
+@@ -1,6 +1,12 @@
+ const { contextBridge, ipcRenderer } = require('electron');
+ 
+ contextBridge.exposeInMainWorld('adenaApi', {
++  setViewerFullscreen: active => ipcRenderer.invoke('ui:setViewerFullscreen', active),
++  onViewerFullscreenChanged: callback => {
++    const listener = (_event, active) => callback(active);
++    ipcRenderer.on('ui:viewerFullscreenChanged', listener);
++    return () => ipcRenderer.removeListener('ui:viewerFullscreenChanged', listener);
++  },
+   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
+   selectZipFile: () => ipcRenderer.invoke('dialog:selectZipFile'),
+   importFolder: (folderPath) => ipcRenderer.invoke('import:folder', folderPath),
+diff --git a/src/main/uiWindowController.js b/src/main/uiWindowController.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae49bc3f1278e7f0a48e8a4710fbe113e402bd46
+--- /dev/null
++++ b/src/main/uiWindowController.js
+@@ -0,0 +1,35 @@
++/* Window-side boundary for the presentation engine. Does not own studies,
++   database connections, AI sessions, or a renderer lifecycle. */
++function attachFullscreenEvents(win) {
++  const notify = active => {
++    if (!win.isDestroyed() && !win.webContents.isDestroyed())
++      win.webContents.send('ui:viewerFullscreenChanged', active);
++  };
++  win.on('enter-full-screen', () => notify(true));
++  win.on('leave-full-screen', () => notify(false));
++}
++function setWindowFullscreen(win, active, timeoutMs = 2500) {
++  if (typeof active !== 'boolean') return Promise.reject(new TypeError('Fullscreen expects a boolean'));
++  if (!win || win.isDestroyed()) return Promise.reject(new Error('Viewer window unavailable'));
++  if (win.isFullScreen() === active) return Promise.resolve(active);
++  return new Promise((resolve, reject) => {
++    const eventName = active ? 'enter-full-screen' : 'leave-full-screen';
++    let timer, settled = false;
++    function finish(error) {
++      if (settled) return;
++      settled = true;
++      clearTimeout(timer);
++      win.removeListener(eventName, done);
++      win.removeListener('closed', closed);
++      if (error) reject(error);
++      else resolve(!win.isDestroyed() && win.isFullScreen());
++    }
++    const done = () => finish();
++    const closed = () => finish(new Error('Viewer window closed'));
++    win.once(eventName, done);
++    win.once('closed', closed);
++    timer = setTimeout(done, timeoutMs);
++    try { win.setFullScreen(active); } catch (error) { finish(error); }
++  });
++}
++module.exports = {attachFullscreenEvents,setWindowFullscreen};
+diff --git a/src/renderer/app.js b/src/renderer/app.js
+index c52c1773bb2d00ea1688632bb4421dee79a399f2..7ab69d0297c7bbcdc8a51d826a1e5a8972c33d28 100644
+--- a/src/renderer/app.js
++++ b/src/renderer/app.js
+@@ -20,7 +20,6 @@ const state = {
+   patientSortKey: 'latest_study_date',
+   patientSortDirection: 'desc',
+   seriesHidden: localStorage.getItem('adena.seriesHidden') === '1',
+-  readingFullscreen: false,
+   autotext: [],
+   aiRowStatus: new Map(),
+   aiExamTypeByPatient: new Map(),
+@@ -204,6 +203,15 @@ Object.assign(els, {
+   aiAnalysisProfileSelect: $('aiAnalysisProfileSelect'), aiScientificChallengeInput: $('aiScientificChallengeInput')
+ });
+ 
++// UI Engine owns presentation and window lifecycle; app.js coordinates commands
++// and passes study snapshots rather than allowing UI to mutate domain engines.
++let panelResizeTimer;
++const ui = AdenaUiEngine.createUiEngine({
++  document, storage: localStorage, api: window.adenaApi,
++  canEnterFullscreen: () => activePage() === 'viewer',
++  onLayoutChange: () => refreshViewerAfterPanelChange(),
++  onError: error => setStatus('Fullscreen gagal: '+(error.message || error))
++});
+ function setStatus(text) { els.statusText.textContent = text; }
+ 
+ 
+@@ -540,29 +548,16 @@ function applyViewerMode(study = state.activeStudy) {
+   if (activePage() === 'viewer') {
+     els.pageSubtitle.textContent = cardiac ? 'CT Cardiac · Coronary analysis workspace' : 'DICOM Radiologi';
+   }
+-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 50);
++  refreshViewerAfterPanelChange(50);
+ }
+ 
+ 
+ 
+ function applySeriesPanelState() {
+-  if (!els.viewerLayout) return;
+   const cardiac = state.viewerMode === 'ct_cardiac';
+-  const hidden = cardiac ? false : !!state.seriesHidden;
+-  els.viewerLayout.classList.toggle('series-hidden', hidden);
+-  els.viewerLayout.classList.toggle('cardiac-data-open', cardiac && !!state.cardiacDataVisible);
+-  if (els.cardiacRawDataDrawer) els.cardiacRawDataDrawer.hidden = !(cardiac && state.cardiacDataVisible);
++  ui.applySeries({cardiac, hidden: state.seriesHidden, dataVisible: state.cardiacDataVisible});
+   if (cardiac && state.cardiacDataVisible) renderCardiacRawSeries();
+-  if (els.btnToggleSeries) {
+-    const b = els.btnToggleSeries.querySelector('b');
+-    const small = els.btnToggleSeries.querySelector('small');
+-    if (b) b.textContent = cardiac ? 'Data' : 'Series';
+-    if (small) small.textContent = cardiac ? (state.cardiacDataVisible ? 'Close' : 'Open') : (hidden ? 'Show' : 'Hide');
+-    els.btnToggleSeries.title = cardiac ? 'Buka/tutup data series mentah' : 'Hide/show panel series kiri';
+-  }
+-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 80);
+ }
+-
+ function toggleSeriesPanel() {
+   if (state.viewerMode === 'ct_cardiac') {
+     state.cardiacDataVisible = !state.cardiacDataVisible;
+@@ -573,31 +568,10 @@ function toggleSeriesPanel() {
+   applySeriesPanelState();
+ }
+ 
+-function applyReadingFullscreenState() {
+-  document.body.classList.toggle('reading-fullscreen', !!state.readingFullscreen);
+-  if (els.viewerLayout) els.viewerLayout.classList.toggle('reading-fullscreen-layout', !!state.readingFullscreen);
+-  if (els.btnReadingFullscreen) {
+-    els.btnReadingFullscreen.classList.toggle('active', !!state.readingFullscreen);
+-    const small = els.btnReadingFullscreen.querySelector('small');
+-    if (small) small.textContent = state.readingFullscreen ? 'Exit' : 'F11';
+-    els.btnReadingFullscreen.title = state.readingFullscreen ? 'Keluar fullscreen viewer' : 'Fullscreen viewer; panel expertise kanan disembunyikan';
+-  }
+-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 100);
+-}
+-
+-async function toggleReadingFullscreen(force) {
+-  const next = typeof force === 'boolean' ? force : !state.readingFullscreen;
+-  state.readingFullscreen = next;
+-  applyReadingFullscreenState();
+-  try {
+-    if (next && !document.fullscreenElement) await document.documentElement.requestFullscreen();
+-    if (!next && document.fullscreenElement) await document.exitFullscreen();
+-  } catch (err) {
+-    // CSS focus mode remains active if the OS/browser fullscreen request is rejected.
+-    console.warn('Fullscreen API:', err);
+-  }
++function toggleReadingFullscreen(force) {
++  closeViewerToolbarMenus();
++  return ui.toggleFullscreen(force);
+ }
+-
+ function currentStudyLabel() {
+   if (!state.activeStudy) return 'Belum ada pasien terbuka.';
+   return `${state.activeStudy.patient_name || 'Unknown Patient'} · ${formatDate(state.activeStudy.study_date)} · ${state.activeStudy.modality_summary || '-'}${state.activeStudy.source_facility ? ' · ' + state.activeStudy.source_facility : ''}`;
+@@ -1917,6 +1891,7 @@ function setActiveViewport(index) {
+   state.activeViewport = nextIndex;
+   state.viewports.forEach(v => v.root.classList.toggle('active', v.index === nextIndex));
+   syncSeriesCardStates();
++  ui.renderIdentity(state.activeStudy, activeVp()?.payload?.meta);
+   updateStatusForActiveViewport();
+   hideMeasurementMenu();
+   return true;
+@@ -3009,7 +2984,8 @@ function updateViewportOverlays(vp, meta = vp.viewer.image?.meta) {
+   if (!meta || !state.activeStudy) { vp.els.tl.textContent = vp.els.tr.textContent = vp.els.bl.textContent = vp.els.br.textContent = ''; return; }
+   vp.els.plane.textContent = planeLabel(vp.orientation);
+   vp.els.series.textContent = `${meta.Modality || '-'} #${meta.SeriesNumber || '-'} · ${meta.SeriesDescription || vp.series?.series_description || '-'}`;
+-  vp.els.tl.textContent = `${state.activeStudy.patient_name || 'Unknown'}\nID: ${state.activeStudy.patient_id || '-'}\n${state.activeStudy.patient_sex || '-'} ${state.activeStudy.patient_birth_date || ''}`;
++  vp.els.tl.textContent = AdenaUiEngine.patientOverlay(state.activeStudy, meta);
++  if (state.activeViewport === vp.index) ui.renderIdentity(state.activeStudy, meta);
+   vp.els.tr.textContent = `${meta.Modality || '-'}\n${formatDate(meta.StudyDate)}\nSeries: ${meta.SeriesNumber || '-'}`;
+   vp.els.bl.textContent = `${meta.SeriesDescription || ''}\n${meta.Rows || '-'} x ${meta.Columns || '-'} · ${meta.BitsAllocated || '-'} bit`;
+   vp.els.br.textContent = `Instance: ${meta.InstanceNumber || '-'}\n${vp.activeIndex + 1}/${vp.instances.length}`;
+@@ -3322,52 +3298,32 @@ function refreshWorklistStats() {
+     .filter(p => state.patientFacility === 'all' || p.source_facility === state.patientFacility)
+     .filter(p => state.patientExamType === 'all' || p.exam_type === state.patientExamType);
+   const count = status => all.filter(p => patientReadStatus(p) === status).length;
+-  const target = $('worklistStats');
+-  if (!target) return;
+-  target.innerHTML = `<div class="count-card"><small>Total</small><b>${all.length}</b></div><div class="count-card count-new"><small>Baru</small><b>${count('new')}</b></div><div class="count-card count-read"><small>Sudah Dibuka</small><b>${count('opened')}</b></div>`;
++  ui.renderCounts({total:all.length,fresh:count('new'),opened:count('opened')});
+ }
+ function updateActiveStudyIdentity() {
+-  const study = state.activeStudy;
+-  const name = $('activePatientIdentity'), details = $('activeStudyIdentity');
+-  if (!name || !details) return;
+-  name.textContent = study ? `${study.patient_name || 'Unknown Patient'} · ID: ${study.patient_id || '-'}` : 'Pilih pasien dari database';
+-  details.textContent = study ? `Acc. No: ${study.accession_number || '-'} · ${formatDate(study.study_date)} · ${study.modality_summary || ''} ${study.study_description || ''}` : '';
+-  const detail = $('studyDetail'), picker = $('studyPicker');
+-  if (detail) detail.innerHTML = study ? `<b>${escapeHtml(study.patient_name || '-')}</b><span>ID: ${escapeHtml(study.patient_id || '-')}</span><span>${escapeHtml(study.modality_summary || '')} · ${escapeHtml(study.study_description || '-')}</span><span>${escapeHtml(formatDate(study.study_date))} · ${Number(state.seriesRows?.length || 0)} series</span>` : 'Belum ada studi dipilih.';
+-  if (picker) {
+-    const rows = study ? state.studies.filter(x => Number(x.patient_db_id) === Number(study.patient_db_id)) : [];
+-    picker.replaceChildren(...rows.map(row => { const option = document.createElement('option'); option.value = String(row.id); option.textContent = formatDate(row.study_date) + ' · ' + (row.study_description || row.modality_summary || 'Study'); return option; }));
+-    picker.disabled = !rows.length; picker.value = study ? String(study.id) : '';
+-  }
+-  for (const id of ['btnDetailViewer','btnDetailReport','btnDetailExport']) if ($(id)) $(id).disabled = !study;
+-
++  const study=state.activeStudy, meta=activeVp()?.payload?.meta;
++  const rows=study?state.studies.filter(x=>Number(x.patient_db_id)===Number(study.patient_db_id)):[];
++  ui.renderIdentity(study,meta);
++  ui.renderStudyDetails(study,meta,rows,state.seriesRows?.length||0);
+ }
+ function renderPatientsTable(rows) {
+   if (!els.patientsTable) return;
+   refreshWorklistStats();
+-  const table = els.patientsTable;
+-  table.innerHTML = `<thead><tr><th>Status</th><th>Pasien / ID</th><th>Studi</th><th>Tanggal</th></tr></thead><tbody></tbody>`;
+-  const body = table.querySelector('tbody');
+   updatePatientSelectionUi(rows);
+-  if (!rows.length) {
+-    body.innerHTML = '<tr><td colspan="4" class="muted">Tidak ada pasien sesuai filter.</td></tr>';
+-    return;
+-  }
+-  for (const patient of rows) {
+-    const id = Number(patient.id), checked = state.selectedPatientIds.has(id);
+-    const status = patientReadStatus(patient);
+-    const tr = document.createElement('tr');
+-    tr.className = `worklist-patient-row ${checked ? 'selected' : ''} ${status === 'new' ? 'patient-new' : ''} ${Number(state.activeStudy?.patient_db_id) === id ? 'active-patient-row' : ''}`;
+-    tr.dataset.patientId = String(id);
+-    tr.innerHTML = `<td><div class="patient-cell-status"><input type="checkbox" class="patient-check" aria-label="Pilih ${escapeHtml(patient.patient_name || '')}" ${checked ? 'checked' : ''}/><span class="status-dot ${status}" title="${studyStatusText(status)}"></span></div></td><td><div class="patient-primary-text"><b title="${escapeHtml(patient.patient_name || '')}">${escapeHtml(patient.patient_name || 'Unknown Patient')}</b><small>${escapeHtml(patient.patient_id || '-')}</small></div></td><td class="patient-exam"><b>${escapeHtml(patient.modality_summary || '-')}</b><small title="${escapeHtml(patient.latest_study_description || '')}">${escapeHtml(patient.latest_study_description || patient.exam_type || '-')}</small></td><td class="patient-exam"><small>${escapeHtml(formatDate(patient.latest_study_date))}</small></td>`;
+-    tr.querySelector('.patient-check').addEventListener('click', event => { event.stopPropagation(); if (event.target.checked) state.selectedPatientIds.add(id); else state.selectedPatientIds.delete(id); updatePatientSelectionUi(rows); tr.classList.toggle('selected',event.target.checked); });
+-    tr.addEventListener('click', () => openPatient(patient));
+-    body.appendChild(tr);
+-  }
++  const patientsById = new Map(rows.map(patient => [Number(patient.id),patient]));
++  ui.renderWorklist(rows.map(patient => {
++    const id=Number(patient.id), status=patientReadStatus(patient);
++    return {id, selected:state.selectedPatientIds.has(id), active:Number(state.activeStudy?.patient_db_id)===id,
++      status, statusText:studyStatusText(status), name:patient.patient_name||'Unknown Patient',
++      patientId:patient.patient_id||'-', modality:patient.modality_summary||'-',
++      exam:patient.latest_study_description||patient.exam_type||'-', date:formatDate(patient.latest_study_date)};
++  }), {
++    select(id,checked) { if(checked)state.selectedPatientIds.add(id);else state.selectedPatientIds.delete(id);updatePatientSelectionUi(rows); },
++    open(id) { const patient=patientsById.get(id); if(patient)openPatient(patient); }
++  });
+   updateActiveStudyIdentity();
+ }
+ 
+-
+ async function importFolderFromDialog() {
+   const folder = await window.adenaApi.selectFolder();
+   if (!folder) return;
+@@ -3440,43 +3396,30 @@ function navigateTo(page) {
+   if (page === 'report') showDraftPane(true);
+   if (page !== 'setting') { applySeriesPanelState(); renderDatabase(); ensureReportEditorReady(); }
+   hideAutotextPopup();
+-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 50);
++  refreshViewerAfterPanelChange(50);
+ }
+ 
+-function refreshViewerAfterPanelChange(delay = 80) {
+-  setTimeout(() => {
+-    state.viewports.forEach(v => settleViewportFit(v));
++function refreshViewerAfterPanelChange(delay = 40) {
++  clearTimeout(panelResizeTimer);
++  panelResizeTimer = setTimeout(() => {
++    // Viewport geometry observes its dimensions; no reinitialization/fit/reset.
++    state.viewports.forEach(v => v.viewer.resize());
+     refreshReferenceLines(activeVp());
+-    window.dispatchEvent(new Event('resize'));
+   }, delay);
+ }
+ function setReportPanelMaximized(maximized) {
+-  if (!els.viewerLayout || !els.reportPanel) return;
+-  const next = !!maximized;
+-  els.viewerLayout.classList.toggle('report-maximized', next);
+-  els.reportPanel.classList.toggle('is-maximized', next);
+-  if (els.btnMaximizeReportPanel) {
+-    els.btnMaximizeReportPanel.textContent = next ? '❐' : '⛶';
+-    els.btnMaximizeReportPanel.title = next ? 'Restore AI Chat' : 'Maximize AI Chat';
+-    els.btnMaximizeReportPanel.setAttribute('aria-label', els.btnMaximizeReportPanel.title);
+-  }
+-  if (next) setReportPanelHidden(false, { keepMaximized: true });
++  ui.panelMaximized(!!maximized);
++  if (maximized) setReportPanelHidden(false, {keepMaximized:true});
+   ensureReportEditorReady();
+-  refreshViewerAfterPanelChange(100);
+ }
+ function setReportPanelHidden(hidden, opts = {}) {
+-  if (!els.viewerLayout || !els.reportPanel) return;
+-  const nextHidden = !!hidden;
+-  if (nextHidden && !opts.keepMaximized) setReportPanelMaximized(false);
+-  els.viewerLayout.classList.toggle('report-hidden', nextHidden);
+-  els.reportPanel.hidden = nextHidden;
+-  if (els.btnShowReportPanel) els.btnShowReportPanel.hidden = !nextHidden;
+-  if (!nextHidden) {
++  if (hidden && !opts.keepMaximized) ui.panelMaximized(false);
++  ui.panelHidden(!!hidden);
++  if (!hidden) {
+     ensureReportEditorReady();
+-    if (state.aiChatUnreadCount > 0) requestAnimationFrame(() => focusLatestAiAnswer({ markRead: true }));
+-    setTimeout(() => els.aiChatInput?.focus(), 30);
++    if (state.aiChatUnreadCount > 0) requestAnimationFrame(() => focusLatestAiAnswer({markRead:true}));
++    setTimeout(() => els.aiChatInput?.focus(),30);
+   }
+-  refreshViewerAfterPanelChange(80);
+ }
+ function initReportPanelControls() {
+   if (els.aiChatNewMessageNotice) els.aiChatNewMessageNotice.addEventListener('click', () => focusLatestAiAnswer({ markRead: true }));
+@@ -3506,40 +3449,7 @@ function initReportPanelControls() {
+   if (els.btnHideReportPanel) els.btnHideReportPanel.addEventListener('click', () => setReportPanelHidden(true));
+   if (els.btnShowReportPanel) els.btnShowReportPanel.addEventListener('click', () => setReportPanelHidden(false));
+   if (els.btnMaximizeReportPanel) els.btnMaximizeReportPanel.addEventListener('click', () => setReportPanelMaximized(!els.viewerLayout?.classList.contains('report-maximized')));
+-  const handle = els.reportResizeHandle;
+-  if (!handle || !els.viewerLayout) return;
+-  let dragging = false;
+-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+-  const onMove = e => {
+-    if (!dragging || !els.viewerLayout) return;
+-    els.viewerLayout.classList.remove('report-maximized');
+-    els.reportPanel?.classList.remove('is-maximized');
+-    if (els.btnMaximizeReportPanel) {
+-      els.btnMaximizeReportPanel.textContent = '⛶';
+-      els.btnMaximizeReportPanel.title = 'Maximize AI Chat';
+-      els.btnMaximizeReportPanel.setAttribute('aria-label', 'Maximize AI Chat');
+-    }
+-    const rect = els.viewerLayout.getBoundingClientRect();
+-    const width = clamp(rect.right - e.clientX, 260, Math.max(680, Math.floor(rect.width * 0.78)));
+-    els.viewerLayout.style.setProperty('--report-panel-width', `${Math.round(width)}px`);
+-    state.viewports.forEach(v => settleViewportFit(v));
+-    refreshReferenceLines(activeVp());
+-  };
+-  const stop = () => {
+-    if (!dragging) return;
+-    dragging = false;
+-    document.body.classList.remove('resizing-report-panel');
+-    window.removeEventListener('mousemove', onMove);
+-    window.removeEventListener('mouseup', stop);
+-    refreshViewerAfterPanelChange(60);
+-  };
+-  handle.addEventListener('mousedown', e => {
+-    e.preventDefault();
+-    dragging = true;
+-    document.body.classList.add('resizing-report-panel');
+-    window.addEventListener('mousemove', onMove);
+-    window.addEventListener('mouseup', stop);
+-  });
++
+ }
+ 
+ function applyLayout(layout) {
+@@ -3553,7 +3463,7 @@ function applyLayout(layout) {
+   document.querySelectorAll('[data-layout]').forEach(btn => btn.classList.toggle('active', btn.dataset.layout === state.layout));
+   const m = state.layout.match(/^(\d)x(\d)$/);
+   if (m) updateLayoutGridHighlight(Number(m[1]), Number(m[2]));
+-  setTimeout(() => { state.viewports.forEach(v => settleViewportFit(v)); refreshReferenceLines(activeVp()); }, 80);
++  refreshViewerAfterPanelChange(80);
+   if (state.layout === 'acs') applyAcsLayout().catch(err => setStatus(err.message));
+ }
+ 
+@@ -3704,7 +3614,7 @@ function parseChatMetadata(row = {}) {
+ }
+ 
+ function isAiChatPanelHidden() {
+-  return !!els.reportPanel?.hidden || !!els.viewerLayout?.classList.contains('report-hidden');
++  return ui.fullscreen.active || !!els.reportPanel?.hidden || !!els.viewerLayout?.classList.contains('report-hidden');
+ }
+ 
+ function isAiChatNearBottom(threshold = 72) {
+@@ -4117,9 +4027,6 @@ if (els.aiReportEditInstruction) {
+ }
+ document.addEventListener('selectionchange', () => { if (document.activeElement === els.reportEditor || isNodeInsideReportEditor(window.getSelection()?.anchorNode)) setTimeout(rememberReportSelection, 0); });
+ if (els.btnReadingFullscreen) els.btnReadingFullscreen.addEventListener('click', () => toggleReadingFullscreen());
+-document.addEventListener('fullscreenchange', () => {
+-  if (!document.fullscreenElement && state.readingFullscreen) { state.readingFullscreen = false; applyReadingFullscreenState(); }
+-});
+ // Floating menus can escape toolbar overflow (menus are portaled into body).
+ const wlButton=document.getElementById('btnWlPresetMenu'), captureButton=document.getElementById('btnCaptureMenu');
+ wlButton.addEventListener('click',e=>{e.stopPropagation();renderWlPresets();toggleToolbarMenu(document.getElementById('wlPresetMenu'),wlButton);});
+@@ -4203,9 +4110,8 @@ document.addEventListener('keydown', e => {
+   if (!isTyping && activePage() === 'database' && (e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAllVisiblePatients(); return; }
+   if (!isTyping && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); showEllipsoidVolumePopup(); return; }
+   if (!isTyping && e.shiftKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); showRatioPopup(); return; }
+-  if (e.key === 'Escape') { closeViewerToolbarMenus(); closeWlPresetDialog(); document.getElementById('capturePreviewDialog').hidden=true; closeVolumePopup(); closeRatioPopup(); closeDownloadModal(); closeCardiacPhaseModal(); hideMeasurementMenu(); if (state.readingFullscreen) toggleReadingFullscreen(false); }
++  if (e.key === 'Escape') { closeViewerToolbarMenus(); closeWlPresetDialog(); document.getElementById('capturePreviewDialog').hidden=true; closeVolumePopup(); closeRatioPopup(); closeDownloadModal(); closeCardiacPhaseModal(); hideMeasurementMenu(); toggleReadingFullscreen(false); }
+   if (isTyping) return;
+-  if (e.key === 'F11') { e.preventDefault(); toggleReadingFullscreen(); return; }
+   if (e.key === 'w' || e.key === 'W') document.querySelector('[data-tool="window"]').click();
+   if (e.key === 'p' || e.key === 'P') document.querySelector('[data-tool="pan"]').click();
+   if (e.key === 'l' || e.key === 'L') document.querySelector('[data-tool="length"]').click();
+@@ -4264,30 +4170,7 @@ if (els.btnCardiacMpr) els.btnCardiacMpr.addEventListener('click', buildTrueMpr)
+   if (all) all.addEventListener('click', () => toggleAllVisiblePatients(filterPatients()));
+   const statusFilter = document.getElementById('patientReadFilter');
+   if (statusFilter) statusFilter.addEventListener('change', () => { state.patientReadFilter = statusFilter.value; renderPatientsTable(filterPatients()); });
+-  const layout = document.getElementById('workstationLayout');
+-  const grip = document.getElementById('worklistResizeHandle');
+-  const hide = document.getElementById('btnCollapseWorklist');
+-  const saved = Number(localStorage.getItem('adena.worklistWidth'));
+-  const setWidth = width => { const next = Math.min(620, Math.max(280, width)); layout.style.setProperty('--worklist-width', `${next}px`); localStorage.setItem('adena.worklistWidth', String(next)); refreshViewerAfterPanelChange(100); };
+-  if (Number.isFinite(saved) && saved >= 280) setWidth(saved);
+-  if (grip && layout) {
+-    grip.addEventListener('pointerdown', event => {
+-      if (layout.classList.contains('worklist-collapsed')) return;
+-      event.preventDefault(); grip.setPointerCapture(event.pointerId);
+-    });
+-    grip.addEventListener('pointermove', event => {
+-      if (!grip.hasPointerCapture(event.pointerId)) return;
+-      const left = layout.getBoundingClientRect().left;
+-      setWidth(event.clientX - left - 4);
+-    });
+-    grip.addEventListener('keydown', event => { if (!['ArrowLeft','ArrowRight'].includes(event.key)) return; event.preventDefault(); setWidth((document.getElementById('patientWorklist')?.getBoundingClientRect().width || 400) + (event.key === 'ArrowLeft' ? -20 : 20)); });
+-  }
+-  if (hide && layout) hide.addEventListener('click', () => {
+-    const collapsed = layout.classList.toggle('worklist-collapsed');
+-    hide.textContent = collapsed ? '❯❯' : '❮❮';
+-    hide.title = collapsed ? 'Tampilkan daftar pasien' : 'Sembunyikan daftar pasien';
+-    refreshViewerAfterPanelChange();
+-  });
++  ui.bindPanelSizing();
+   // The normal study selection pipeline remains unchanged; refresh the banner after selection.
+   document.addEventListener('click', event => {
+     if (event.target.closest('.worklist-patient-row')) setTimeout(updateActiveStudyIdentity, 250);
+diff --git a/src/renderer/index.html b/src/renderer/index.html
+index f03d4f660a39ce0a2b3889d473586417a0c5526a..fc3dbdf1d59b035ecf5fff89f444eb48ea55140c 100644
+--- a/src/renderer/index.html
++++ b/src/renderer/index.html
+@@ -5,6 +5,7 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+   <title>Adena Dicom Viewer</title>
+   <link rel="stylesheet" href="styles.css" />
++  <link rel="stylesheet" href="ui.css" />
+ </head>
+ <body>
+   <div class="shell shell-bottom-nav">
+@@ -75,8 +76,9 @@
+               <button id="btnDeletePatients" class="danger" disabled>▤ Hapus Pasien</button>
+             </div>
+             <div class="table-wrap patient-table-wrap"><table id="patientsTable"></table></div>
+-            <section class="study-details" aria-label="Detail study">
+-              <h3>Detail Studi</h3>
++            <details class="study-details" aria-label="Detail study">
++              <summary>Detail Studi</summary>
++              <div class="study-details-content">
+               <div id="studyDetail">Belum ada studi dipilih.</div>
+               <label for="studyPicker">Studi pasien</label>
+               <select id="studyPicker" disabled><option>Belum ada pasien</option></select>
+@@ -85,7 +87,8 @@
+                 <button id="btnDetailReport" disabled>Laporan</button>
+                 <button id="btnDetailExport" disabled>Ekspor</button>
+               </div>
+-            </section>
++              </div>
++            </details>
+             <div id="databaseMiniStats" class="database-mini-stats" aria-live="polite"></div>
+           </section>
+         </section>
+@@ -125,7 +128,7 @@
+             <div class="study-identity-bar" id="studyIdentityBar"><div id="activePatientIdentity">Pilih pasien dari database</div><div id="activeStudyIdentity"></div></div>
+             <div class="viewer-toolbar">
+               <button id="btnToggleSeries" title="Hide/show panel series kiri"><span class="tool-ico">☰</span><b>Series</b><small>Hide</small></button>
+-              <button id="btnReadingFullscreen" title="Fullscreen viewer; panel expertise kanan disembunyikan"><span class="tool-ico">⛶</span><b>Full</b><small>F11</small></button>
++              <button id="btnReadingFullscreen" title="Fullscreen hanya DICOM Viewer (F11)" aria-pressed="false"><span class="tool-ico">⛶</span><b>Full</b><small>F11</small></button>
+               <div class="split-control" id="wlPresetWrap"><button data-tool="window" class="tool active" title="Window Width/Level — shortcut W. Drag: horizontal=width, vertical=level"><span class="tool-ico">◫</span><b>W/L</b><small>W</small></button><button type="button" id="btnWlPresetMenu" class="split-arrow" title="Window Level presets" aria-label="Buka pilihan Window Level">▾</button><div id="wlPresetMenu" class="adena-float-menu adena-wl-menu" hidden><div class="adena-popup-heading">Window Level Presets <span>WW / WL</span></div><div id="wlPresetItems"></div><button type="button" id="btnAddWlPreset" class="adena-popup-add">＋ Tambah preset custom</button></div></div>
+               <button data-tool="pan" class="tool" title="Pan — shortcut P. Middle mouse drag always pans"><span class="tool-ico">✋</span><b>Pan</b><small>P</small></button>
+               <div class="toolbar-menu-wrap" id="measurementToolWrap">
+@@ -191,7 +194,7 @@
+           </section>
+ 
+           <aside class="panel report-panel ai-chat-panel" id="reportPanel">
+-            <div class="report-resize-handle" id="reportResizeHandle" title="Geser untuk memperbesar atau memperkecil panel" aria-label="Resize AI Chat"></div>
++            <div class="report-resize-handle" id="reportResizeHandle" role="separator" tabindex="0" title="Geser untuk memperbesar atau memperkecil panel" aria-label="Resize AI Chat"></div>
+             <div class="report-title-row ai-chat-title-row">
+               <div class="panel-title">AI Chat <small id="aiActiveProviderLabel">scientific advisor</small></div>
+               <div class="report-window-buttons">
+@@ -483,6 +486,8 @@
+   <div class="adena-dialog-overlay" id="wlPresetDialog" hidden><div class="adena-dialog" role="dialog" aria-modal="true" aria-label="Custom Window Level"><h3 id="wlPresetDialogTitle">Custom Window Level</h3><label>Nama preset<input id="wlPresetName" maxlength="60" placeholder="Contoh: CT Urologi"></label><label>Window Width (WW)<input type="number" id="wlPresetWidth" min="1" max="1000000" step="any"></label><label>Window Level (WL)<input type="number" id="wlPresetCenter" step="any"></label><div class="adena-dialog-actions"><button id="wlPresetCancel" type="button">Batal</button><button id="wlPresetSave" type="button">Simpan</button></div></div></div>
+   <div class="adena-dialog-overlay" id="capturePreviewDialog" hidden><div class="adena-dialog adena-capture-preview" role="dialog" aria-modal="true" aria-label="Pratinjau capture"><h3 id="capturePreviewTitle">Capture Preview</h3><img id="capturePreviewImage" alt="Capture preview"><div class="adena-dialog-actions"><button id="captureClosePreview" type="button">Tutup</button><button id="captureSavePng" type="button">Simpan PNG</button><button id="captureSaveJpg" type="button">Simpan JPG</button></div></div></div>
+     <script src="windowPresets.js"></script>
++  <script src="../engines/uiEngine.js"></script>
++  <script src="../dicom/viewportGeometry.js"></script>
+   <script src="viewerCanvas.js"></script>
+   <script src="app.js"></script>
+ 
+diff --git a/src/renderer/styles.css b/src/renderer/styles.css
+index b279dc65c863b1d732c644a1c0deaaa75ecfc674..1f8a537ddd3e05b574f25056dac4a95868f0f33a 100644
+--- a/src/renderer/styles.css
++++ b/src/renderer/styles.css
+@@ -410,20 +410,7 @@ body.light .viewport .slice-scroll{accent-color:#0ea5e9}
+ .patient-link{font-weight:750;text-align:left}
+ 
+ /* Diagnostic reading fullscreen: retain series + complete viewer toolbar; hide expertise panel and app chrome only. */
+-body.reading-fullscreen .topbar,
+-body.reading-fullscreen .bottom-tabs,
+-body.reading-fullscreen .report-panel,
+-body.reading-fullscreen .report-show-button{display:none!important}
+-body.reading-fullscreen .page{padding:0!important}
+-body.reading-fullscreen #page-viewer{height:100vh}
+-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{height:100vh!important;grid-template-columns:250px minmax(0,1fr)!important;gap:8px;padding:8px;background:#02060b}
+-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout.series-hidden{grid-template-columns:minmax(0,1fr)!important}
+-body.reading-fullscreen .viewer-card{border-radius:8px}
+-body.reading-fullscreen .viewer-toolbar{display:flex!important;flex-wrap:wrap;overflow:visible;min-height:46px;z-index:20}
+-body.reading-fullscreen .series-panel{display:block!important}
+-body.reading-fullscreen .viewer-layout.series-hidden .series-panel{display:none!important}
+ #btnReadingFullscreen.active{border-color:#0ea5e9;color:#0369a1;background:#e0f2fe}
+-@media(max-width:980px){body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{grid-template-columns:190px minmax(0,1fr)!important}body.reading-fullscreen .viewer-layout.reading-fullscreen-layout.series-hidden{grid-template-columns:1fr!important}}
+ 
+ 
+ /* Patch v0.13: compact database, unambiguous new-study status, and tidy ZIP metadata modal. */
+@@ -530,8 +517,6 @@ body.reading-fullscreen .viewer-layout.series-hidden .series-panel{display:none!
+ .layout-acs-option{margin-top:6px;width:100%;display:grid;grid-template-columns:30px 1fr auto;align-items:center;gap:6px;text-align:left;padding:6px;border-radius:4px;border:1px solid transparent;background:#fff;color:#17324d}.layout-acs-option:hover,.layout-acs-option.active{background:#eaf6ff;border-color:#7dd3fc}.layout-acs-option span{font-size:9px;color:#64748b}
+ .viewer-grid.layout-1x1{grid-template-columns:1fr;grid-template-rows:1fr}.viewer-grid.layout-1x2{grid-template-columns:repeat(2,1fr);grid-template-rows:1fr}.viewer-grid.layout-1x3{grid-template-columns:repeat(3,1fr);grid-template-rows:1fr}.viewer-grid.layout-2x1{grid-template-columns:1fr;grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-2x2{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-2x3{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,1fr)}.viewer-grid.layout-3x1{grid-template-columns:1fr;grid-template-rows:repeat(3,1fr)}.viewer-grid.layout-3x2{grid-template-columns:repeat(2,1fr);grid-template-rows:repeat(3,1fr)}.viewer-grid.layout-3x3{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}
+ .viewport-title{height:20px!important;padding:0 5px!important;font:8.5px/1.05 Consolas,monospace!important;gap:4px!important}.vp-series{max-width:76%!important;font-size:8.5px!important}.vp-plane{font-size:8.5px!important}.viewport .canvas-wrap{height:calc(100% - 20px)!important}
+-body.reading-fullscreen .viewer-layout.reading-fullscreen-layout{grid-template-columns:118px minmax(0,1fr)!important}
+-body.reading-fullscreen .viewer-toolbar{flex-wrap:nowrap!important;min-height:38px!important}
+ @media(max-width:1250px){.viewer-layout.viewer-layout-full{grid-template-columns:118px minmax(480px,1fr) var(--report-panel-width,310px)}.viewer-layout.report-hidden{grid-template-columns:118px minmax(480px,1fr)}}
+ 
+ 
+@@ -614,7 +599,6 @@ body.ct-cardiac-mode .series-panel #generalSeriesSidebar{display:none!important}
+ .cardiac-raw-data-drawer{position:absolute;inset:0;z-index:5;background:#f8fbfe;display:flex;flex-direction:column}.cardiac-raw-data-drawer[hidden]{display:none!important}
+ .cardiac-data-head{height:39px;padding:6px 7px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cfe2f0;background:#edf7fd;color:#173e5d;font-size:10px}.cardiac-data-head button{width:23px;height:23px;border:1px solid #b8d5e8;border-radius:4px;background:#fff;color:#315b78;font-size:15px;line-height:1;cursor:pointer}
+ .cardiac-series-list{padding:5px;overflow:auto;display:flex;flex-direction:column;gap:3px}.cardiac-data-row{display:flex;align-items:center;justify-content:space-between;gap:5px;width:100%;padding:6px;border:1px solid #d7e6f1;border-radius:4px;background:#fff;color:#38556b;text-align:left;cursor:pointer}.cardiac-data-row span{font-size:8.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cardiac-data-row small{font-size:7.5px;color:#7a8d9c;white-space:nowrap}.cardiac-data-row:hover,.cardiac-data-row.active{border-color:#38bdf8;background:#eaf8ff}
+-body.ct-cardiac-mode.reading-fullscreen .viewer-layout{grid-template-columns:188px minmax(0,1fr)!important}
+ @media(max-width:1100px){body.ct-cardiac-mode .viewer-layout{grid-template-columns:170px minmax(520px,1fr) var(--report-panel-width,300px)!important}}
+ 
+ /* Patch v2.4: cardiac workflow must never appear outside an explicitly selected CT Cardiac study. */
+@@ -830,7 +814,6 @@ body,.shell,.workspace{background:#0e141e!important;color:#e8edf5!important}
+ #viewerLayout .series-thumb{background:#182533!important;color:#e2e8f0!important;border-color:#f99a16!important}
+ @media(max-width:1250px){.workstation-layout{--worklist-width:340px}#viewerLayout.viewer-layout{grid-template-columns:82px minmax(0,1fr) var(--report-panel-width,235px)!important}#viewerLayout.report-hidden{grid-template-columns:82px minmax(0,1fr)!important}.viewer-toolbar b,.viewer-toolbar small{display:none!important}}
+ @media(max-width:870px){.workstation-layout{--worklist-width:300px}#viewerLayout.viewer-layout{grid-template-columns:68px minmax(0,1fr)!important}#viewerLayout .report-panel{display:none!important}#viewerLayout.report-hidden{grid-template-columns:68px minmax(0,1fr)!important}.patient-preview{padding:6px!important}}
+-body.reading-fullscreen .workstation-layout{display:block!important}body.reading-fullscreen .patient-db-grid,body.reading-fullscreen .worklist-resize-handle{display:none!important}body.reading-fullscreen #viewerLayout{height:100vh!important}
+ 
+ /* === Adena 2026-11-20: unified dark viewer / series surface ===
+    Scoped to the workstation to avoid changing the DICOM canvas or other pages. */
+@@ -957,7 +940,6 @@ body,.shell,.workspace{background:#111214!important;color:#e8e8e8!important}
+ .draft-actions{display:flex;gap:4px;flex-wrap:wrap}.draft-actions button,.draft-actions select{background:#292a2d;color:#eee;border:1px solid #454545;padding:7px;font-size:11px;min-width:0}
+ #viewerLayout .report-panel.show-draft>:is(.ai-mode-select,.ai-scope-toolbar,.ai-chat-messages,.ai-chat-new-message-notice,.ai-chat-progress,.ai-chat-quick-actions,.ai-chat-composer,.ai-chat-footer-actions){display:none!important}
+ @media(max-width:1250px){.workstation-layout{--worklist-width:275px}.topbar{gap:8px!important}.bottom-tabs .nav-item{padding:9px 9px!important}}
+-body.reading-fullscreen #viewerLayout.viewer-layout{grid-template-columns:1fr!important}
+ #viewerLayout .report-panel .report-meta{background:#292a2d!important;color:#d9d9d9!important;border-color:#414244!important}
+ #viewerLayout .report-panel .report-window-buttons button,#viewerLayout .report-panel .ai-mic-button{background:#2b2c2f!important;color:#ccc!important;border-color:#454545!important}
+ #viewerLayout .report-panel .ai-chat-empty b,#viewerLayout .report-panel #aiActiveProviderLabel{color:#e6a66b!important}
+diff --git a/src/renderer/ui.css b/src/renderer/ui.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..8ca44d02065b6d52f06ebc826e5c2db6e27b84ad
+--- /dev/null
++++ b/src/renderer/ui.css
+@@ -0,0 +1,68 @@
++/* UI Engine presentation layer. Loaded after legacy styles.css.
++   Selectors remain scoped to the workstation; engines and clinical tool logic
++   are not coupled to density, colors, fullscreen or panel widths. */
++#workstationLayout { --worklist-width: clamp(300px, 24vw, 365px); gap: 4px !important; }
++#patientWorklist .patient-preview { padding: 5px !important; gap: 5px !important; }
++#patientWorklist .worklist-heading { font-size: 13px !important; padding: 2px 3px !important; min-height: 25px; }
++#patientWorklist .worklist-heading button { font-size: 11px; padding: 3px 6px; }
++#patientWorklist .top-actions { gap: 3px !important; }
++#patientWorklist .top-actions button { font-size: 10px !important; padding: 3px 4px !important; min-height: 25px; }
++#patientWorklist .worklist-search-area .global-search { min-height: 27px !important; height: 27px !important; padding: 4px 7px !important; font-size: 12px; }
++#patientWorklist .database-controls { gap: 3px !important; }
++#patientWorklist .database-controls .period-filter { flex: 1 1 24%; font-size: 10px !important; line-height: 1.1; gap: 2px !important; }
++#patientWorklist .database-controls .period-filter select,
++#patientWorklist .database-controls #patientReadFilter { height: 25px !important; min-height: 25px !important; padding: 2px 4px !important; font-size: 11px !important; border-radius: 4px !important; }
++#patientWorklist .database-controls #patientReadFilter { flex: 1 1 100%; }
++#patientWorklist .worklist-stats { gap: 3px; margin: 1px 0; }
++#patientWorklist .count-card { flex-direction: row; justify-content: space-between; gap: 3px; padding: 4px 5px; min-height: 24px; }
++#patientWorklist .count-card small { font-size: 10px; white-space: nowrap; }
++#patientWorklist .count-card b { font-size: 12px; line-height: 1.1; font-weight: 650; }
++#patientWorklist .worklist-bulk { flex: 1; min-width: 0; width: auto; font-size: 10px; gap: 3px; }
++#patientWorklist #btnDeletePatients { padding: 3px 5px !important; font-size: 10px !important; min-height: 24px; }
++#patientWorklist .patient-table-wrap { overflow: auto !important; }
++#patientWorklist #patientsTable { width: 100% !important; min-width: var(--patient-table-min,348px) !important; table-layout: fixed !important; }
++#patientWorklist #patientsTable th { position: sticky !important; top: 0; height: 26px; padding: 4px 6px !important; font-size: 11px !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++#patientWorklist #patientsTable th:nth-child(n) { width: auto !important; }
++#patientWorklist #patientsTable td:nth-child(n) { min-width: 0 !important; max-width: none; }
++#patientWorklist #patientsTable th .column-grip { position: absolute; width: 7px; right: 0; top: 0; bottom: 0; cursor: col-resize; touch-action: none; border-right: 1px solid #48494b; }
++#patientWorklist #patientsTable th .column-grip:hover, #patientWorklist #patientsTable th .column-grip:focus { background: #ef810d; outline: none; }
++#patientWorklist #patientsTable tr.worklist-patient-row { height: 32px !important; }
++#patientWorklist #patientsTable tr.worklist-patient-row td { padding: 2px 5px !important; font-size: 11px !important; line-height: 13px; overflow: hidden; }
++#patientWorklist .patient-primary-text { gap: 0 !important; }
++#patientWorklist .patient-primary-text b, #patientWorklist .patient-exam b { font-size: 11px !important; font-weight: 600; line-height: 13px; }
++#patientWorklist .patient-primary-text small, #patientWorklist .patient-exam small { display: block; margin: 0 !important; font-size: 10px !important; line-height: 12px; white-space: nowrap !important; overflow: hidden; text-overflow: ellipsis; }
++#patientWorklist .patient-check, #patientWorklist .worklist-bulk input { width: 12px !important; height: 12px !important; margin: 0; }
++#patientWorklist .patient-cell-status { gap: 3px; justify-content: center; }
++#patientWorklist .study-details { display: block; padding: 5px 6px; }
++#patientWorklist .study-details summary { cursor: pointer; font-size: 11px; font-weight: 600; }
++#patientWorklist .study-details-content { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; max-height: 160px; overflow: auto; }
++#patientWorklist .study-details:not([open]) .study-details-content { display: none; }
++#patientWorklist .database-mini-stats { padding: 2px 3px !important; font-size: 10px !important; }
++#worklistResizeHandle, #reportResizeHandle { touch-action: none; }
++#viewerLayout .study-identity-bar { padding: 4px 8px !important; min-height: 40px !important; }
++#viewerLayout .study-identity-bar #activePatientIdentity { font-size: 12px !important; }
++#viewerLayout .study-identity-bar #activeStudyIdentity { font-size: 11px !important; }
++#viewerLayout .viewport .overlay { font-size: clamp(9px, .74vw, 12px) !important; line-height: 1.2; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
++#viewerLayout .viewport .overlay.tl { max-width: 66%; white-space: pre-line; overflow-wrap: anywhere; }
++#viewerLayout .viewport .overlay.tr { max-width: 31%; }
++/* True native diagnostic fullscreen. Use a dedicated class, independent of old
++   reading-fullscreen rules. No DOM reparenting, no new viewer instance. */
++body.ui-dicom-fullscreen { padding: 0 !important; margin: 0 !important; overflow: hidden !important; background: #000 !important; }
++body.ui-dicom-fullscreen .shell.shell-bottom-nav, body.ui-dicom-fullscreen .workspace,
++body.ui-dicom-fullscreen #page-viewer, body.ui-dicom-fullscreen #workstationLayout { height: 100vh !important; width: 100vw !important; padding: 0 !important; margin: 0 !important; overflow: hidden !important; }
++body.ui-dicom-fullscreen :is(.topbar,.bottom-tabs,#patientWorklist,#worklistResizeHandle,#reportPanel,#btnShowReportPanel,#btnAi,#importProgressToast) { display: none !important; }
++body.ui-dicom-fullscreen #viewerLayout.viewer-layout {
++  display: grid !important; position: fixed !important; inset: 0; z-index: 30;
++  height: 100vh !important; width: 100vw !important; min-height: 0 !important; min-width: 0 !important;
++  padding: 0 !important; margin: 0 !important; gap: 2px !important;
++  grid-template-columns: 108px minmax(0,1fr) !important; grid-template-rows: minmax(0,1fr);
++  background: #000 !important;
++}
++body.ui-dicom-fullscreen #viewerLayout.viewer-layout.series-hidden { grid-template-columns: minmax(0,1fr) !important; }
++body.ui-dicom-fullscreen.ct-cardiac-mode #viewerLayout.viewer-layout { grid-template-columns: 188px minmax(0,1fr) !important; }
++body.ui-dicom-fullscreen #viewerLayout.viewer-layout:not(.series-hidden) #leftSidebarPanel { display: block !important; grid-column: 1; }
++body.ui-dicom-fullscreen #viewerLayout.viewer-layout.series-hidden #leftSidebarPanel { display: none !important; }
++body.ui-dicom-fullscreen #viewerLayout .viewer-card { grid-column: 2; grid-row: 1; border-radius: 0 !important; min-width: 0 !important; min-height: 0 !important; }
++body.ui-dicom-fullscreen #viewerLayout.series-hidden .viewer-card { grid-column: 1; }
++body.ui-dicom-fullscreen #viewerLayout .viewer-toolbar { min-height: 36px !important; flex-wrap: nowrap !important; overflow-x: auto !important; }
++body.ui-dicom-fullscreen #viewerLayout .viewer-status { min-height: 22px !important; }
+diff --git a/src/renderer/viewerCanvas.js b/src/renderer/viewerCanvas.js
+index 94805936d3bfac9a1418fa410411f6552770bdb9..920e32db70e94551e00f61ce062e454508fdcf3f 100644
+--- a/src/renderer/viewerCanvas.js
++++ b/src/renderer/viewerCanvas.js
+@@ -36,11 +36,26 @@ class DicomCanvasViewer {
+     this.renderRequested = false;
+     this.resize();
+     window.addEventListener('resize', () => this.resize());
++    if (typeof ResizeObserver !== 'undefined') {
++      this.resizeObserver = new ResizeObserver(() => this.resize());
++      this.resizeObserver.observe(this.canvas.parentElement);
++    }
+     this.installEvents();
+   }
+ 
+   resize() {
+     const rect = this.canvas.parentElement.getBoundingClientRect();
++    // Hidden viewports have zero geometry; do not destroy their previous framing.
++    if (rect.width < 1 || rect.height < 1) return;
++    const nextRect = {width: rect.width, height: rect.height};
++    if (this.lastRect && (this.lastRect.width !== rect.width || this.lastRect.height !== rect.height)) {
++      const view = AdenaViewportGeometry.resizeView(this, this.lastRect, nextRect, this.image);
++      if (view) {
++        this.zoom = view.zoom; this.panX = view.panX; this.panY = view.panY;
++        this.emitZoom();
++      }
++    }
++    this.lastRect = nextRect;
+     const dpr = window.devicePixelRatio || 1;
+     const nextWidth = Math.max(1, Math.floor(rect.width * dpr));
+     const nextHeight = Math.max(1, Math.floor(rect.height * dpr));
+@@ -160,6 +175,8 @@ class DicomCanvasViewer {
+   fitToScreen() {
+     if (!this.image) return;
+     const rect = this.canvas.parentElement.getBoundingClientRect();
++    if (rect.width < 1 || rect.height < 1) return;
++    this.lastRect = {width:rect.width, height:rect.height};
+     this.zoom = Math.min(rect.width / this.image.columns, rect.height / this.image.rows) || 1;
+     this.panX = (rect.width - this.image.columns * this.zoom) / 2;
+     this.panY = (rect.height - this.image.rows * this.zoom) / 2;
+diff --git a/tests/engines.test.js b/tests/engines.test.js
+index c3300de09a211c103c376df7c2a56615e3cbc348..3c6bac5afcd953029a3e56f63b275dcb521f59b5 100644
+--- a/tests/engines.test.js
++++ b/tests/engines.test.js
+@@ -20,7 +20,7 @@ function sampleDicom(){
+     tag(2,0x10,'UI','1.2.840.10008.1.2.1'),
+     tag(8,0x16,'UI','1.2.840.10008.5.1.4.1.1.2'),tag(8,0x18,'UI','2.25.12345678901'),
+     tag(8,0x20,'DA','20261224'),tag(8,0x60,'CS','CT'),tag(8,0x1030,'LO','CT ABDOMEN TEST'),
+-    tag(0x10,0x10,'PN','SYNTHETIC^TEST'),tag(0x10,0x20,'LO','TEST-NOT-PATIENT'),
++    tag(0x10,0x10,'PN','SYNTHETIC^TEST'),tag(0x10,0x20,'LO','TEST-NOT-PATIENT'),tag(0x10,0x1010,'AS','035Y'),
+     tag(0x20,0x0d,'UI','2.25.12345'),tag(0x20,0x0e,'UI','2.25.12346'),
+     tag(0x20,0x11,'IS','1'),tag(0x20,0x13,'IS','1'),
+     tag(0x28,2,'US',us(1)),tag(0x28,4,'CS','MONOCHROME2'),tag(0x28,0x10,'US',us(2)),tag(0x28,0x11,'US',us(2)),
+@@ -30,7 +30,7 @@ function sampleDicom(){
+ test('DICOM explicit little endian and preview values',async()=>{
+   const raw=sampleDicom();
+   const parsed=parseDicomBuffer(raw,{includePixelData:true});
+-  assert.equal(parsed.meta.Rows,2);assert.deepEqual(Array.from(parsed.pixels),[0,100,300,1000]);
++  assert.equal(parsed.meta.Rows,2);assert.equal(parsed.meta.PatientAge,'035Y');assert.deepEqual(Array.from(parsed.pixels),[0,100,300,1000]);
+   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'adena-preview-'));
+   try {const file=path.join(dir,'test.dcm');fs.writeFileSync(file,raw);const preview=await previewFile(file);assert.match(preview.imageUrl,/^data:image\/png;base64,/);} finally {fs.rmSync(dir,{recursive:true,force:true})}
+ });
+diff --git a/tests/uiEngine.test.js b/tests/uiEngine.test.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3f2e8be4dec2f19c1a03617296032d755189d24
+--- /dev/null
++++ b/tests/uiEngine.test.js
+@@ -0,0 +1,76 @@
++const test = require('node:test');
++const assert = require('node:assert/strict');
++const {identity,ageLabel,patientOverlay,createFullscreenController} = require('../src/engines/uiEngine');
++const {resizeView} = require('../src/dicom/viewportGeometry');
++
++test('DICOM age, sex, exam description and date are study-scoped; no guessed age', () => {
++  const study = {id:1,study_instance_uid:'1.2.3',patient_id:'P1',patient_name:'SYNTHETIC',
++    study_date:'20261224',patient_birth_date:'19901225',patient_sex:'F',study_description:'MRI Lumbosakral'};
++  assert.deepEqual(identity(study), {name:'SYNTHETIC',id:'P1',age:'35 tahun',sex:'Perempuan',exam:'MRI Lumbosakral',date:'2026-12-24',accession:'-'});
++  assert.equal(identity(study,{StudyInstanceUID:'1.2.3',PatientID:'P1',PatientAge:'036Y',PatientSex:'M',StudyDescription:'CT Thoraks'}).age,'36 tahun');
++  assert.equal(identity(study,{StudyInstanceUID:'4.5.6',PatientAge:'099Y',StudyDescription:'wrong'}).age,'35 tahun');
++  assert.equal(identity(study,{PatientID:'P2',PatientAge:'099Y'}).exam,'MRI Lumbosakral');
++  assert.match(patientOverlay(study,{}),/35 tahun \| Perempuan\nMRI Lumbosakral/);
++  assert.equal(ageLabel('006M','',''),'6 bulan');
++  assert.equal(ageLabel('012D','',''),'12 hari');
++  assert.equal(ageLabel('','20260230','20261224'),'Usia tidak tersedia');
++  assert.equal(ageLabel('','20261225','20261224'),'Usia tidak tersedia');
++  assert.equal(ageLabel('','',''),'Usia tidak tersedia');
++});
++test('manual viewport zoom and centered image coordinates survive fullscreen round trip', () => {
++  const old={width:400,height:300}, full={width:1300,height:850}, image={columns:512,rows:512};
++  const before={zoom:2.2,panX:-180,panY:-243};
++  const after=resizeView(before,old,full,image);
++  assert.equal(after.zoom,before.zoom);
++  assert.deepEqual(resizeView(after,full,old,image),before);
++  assert.equal(resizeView(before,{width:0,height:0},full,image),null);
++  const fitted={zoom:300/512,panX:50,panY:0};
++  const expanded=resizeView(fitted,old,full,image);
++  assert.equal(expanded.zoom,850/512);
++  assert.deepEqual(resizeView(expanded,full,old,image),fitted);
++});
++test('native fullscreen events and queued escape preserve one UI lifecycle', async () => {
++  const calls=[],changes=[],errors=[];
++  let handler,release;
++  const ui=createFullscreenController({setNative: async value => {calls.push(value); await new Promise(r=>release=r); handler(value); return value;},
++    subscribe:fn=>{handler=fn;return()=>{handler=null}},onChange:value=>changes.push(value),onError:e=>errors.push(e)});
++  const entry=ui.toggle();
++  await Promise.resolve();
++  assert.deepEqual(calls,[true]);
++  const exit=ui.toggle(false);
++  release();
++  await new Promise(r=>setImmediate(r));
++  assert.deepEqual(calls,[true,false]);release();
++  assert.equal(await entry,false);assert.equal(await exit,false);
++  assert.equal(ui.active,false); assert.equal(errors.length,0);
++  handler(true);assert.equal(ui.active,true);
++  handler(false);assert.equal(ui.active,false);
++  assert.ok(changes.includes(true));
++  ui.dispose();assert.equal(handler,null);
++});
++test('fullscreen failure does not report successful OS fullscreen', async () => {
++  const errors=[];
++  const ui=createFullscreenController({setNative:async()=>false,onChange:()=>{},onError:e=>errors.push(e)});
++  assert.equal(await ui.toggle(),false);assert.equal(errors.length,1);
++});
++
++test('window controller uses the existing BrowserWindow and synchronizes OS events', async () => {
++  const {EventEmitter}=require('node:events');
++  const {attachFullscreenEvents,setWindowFullscreen}=require('../src/main/uiWindowController');
++  const messages=[];
++  class FakeWindow extends EventEmitter {
++    constructor(){super();this.active=false;this.webContents={isDestroyed:()=>false,send:(...msg)=>messages.push(msg)};}
++    isDestroyed(){return false;}
++    isFullScreen(){return this.active;}
++    setFullScreen(value){this.active=value;this.emit(value?'enter-full-screen':'leave-full-screen');}
++  }
++  const win=new FakeWindow();const contents=win.webContents;
++  attachFullscreenEvents(win);
++  assert.equal(await setWindowFullscreen(win,true),true);
++  assert.equal(await setWindowFullscreen(win,false),false);
++  assert.deepEqual(messages,[['ui:viewerFullscreenChanged',true],['ui:viewerFullscreenChanged',false]]);
++  assert.equal(win.webContents,contents);
++  await assert.rejects(setWindowFullscreen(win,'true'),TypeError);
++  win.setFullScreen=()=>{};
++  assert.equal(await setWindowFullscreen(win,true,5),false);
++});

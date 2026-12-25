@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('adenaApi', {
+  setViewerFullscreen: active => ipcRenderer.invoke('ui:setViewerFullscreen', active),
+  onViewerFullscreenChanged: callback => {
+    const listener = (_event, active) => callback(active);
+    ipcRenderer.on('ui:viewerFullscreenChanged', listener);
+    return () => ipcRenderer.removeListener('ui:viewerFullscreenChanged', listener);
+  },
   selectFolder: () => ipcRenderer.invoke('dialog:selectFolder'),
   selectZipFile: () => ipcRenderer.invoke('dialog:selectZipFile'),
   importFolder: (folderPath) => ipcRenderer.invoke('import:folder', folderPath),

@@ -17,6 +17,7 @@ const TAGS = {
   '0010,0020': 'PatientID',
   '0010,0030': 'PatientBirthDate',
   '0010,0040': 'PatientSex',
+  '0010,1010': 'PatientAge',
   '0018,0015': 'BodyPartExamined',
   '0018,0050': 'SliceThickness',
   '0018,1030': 'ProtocolName',

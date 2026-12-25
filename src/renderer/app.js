@@ -20,7 +20,6 @@ const state = {
   patientSortKey: 'latest_study_date',
   patientSortDirection: 'desc',
   seriesHidden: localStorage.getItem('adena.seriesHidden') === '1',
-  readingFullscreen: false,
   autotext: [],
   aiRowStatus: new Map(),
   aiExamTypeByPatient: new Map(),
@@ -204,6 +203,15 @@ Object.assign(els, {
   aiAnalysisProfileSelect: $('aiAnalysisProfileSelect'), aiScientificChallengeInput: $('aiScientificChallengeInput')
 });
 
+// UI Engine owns presentation and window lifecycle; app.js coordinates commands
+// and passes study snapshots rather than allowing UI to mutate domain engines.
+let panelResizeTimer;
+const ui = AdenaUiEngine.createUiEngine({
+  document, storage: localStorage, api: window.adenaApi,
+  canEnterFullscreen: () => activePage() === 'viewer',
+  onLayoutChange: () => refreshViewerAfterPanelChange(),
+  onError: error => setStatus('Fullscreen gagal: '+(error.message || error))
+});
 function setStatus(text) { els.statusText.textContent = text; }
 
 
@@ -540,29 +548,16 @@ function applyViewerMode(study = state.activeStudy) {
   if (activePage() === 'viewer') {
     els.pageSubtitle.textContent = cardiac ? 'CT Cardiac · Coronary analysis workspace' : 'DICOM Radiologi';
   }
-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 50);
+  refreshViewerAfterPanelChange(50);
 }
 
 
 
 function applySeriesPanelState() {
-  if (!els.viewerLayout) return;
   const cardiac = state.viewerMode === 'ct_cardiac';
-  const hidden = cardiac ? false : !!state.seriesHidden;
-  els.viewerLayout.classList.toggle('series-hidden', hidden);
-  els.viewerLayout.classList.toggle('cardiac-data-open', cardiac && !!state.cardiacDataVisible);
-  if (els.cardiacRawDataDrawer) els.cardiacRawDataDrawer.hidden = !(cardiac && state.cardiacDataVisible);
+  ui.applySeries({cardiac, hidden: state.seriesHidden, dataVisible: state.cardiacDataVisible});
   if (cardiac && state.cardiacDataVisible) renderCardiacRawSeries();
-  if (els.btnToggleSeries) {
-    const b = els.btnToggleSeries.querySelector('b');
-    const small = els.btnToggleSeries.querySelector('small');
-    if (b) b.textContent = cardiac ? 'Data' : 'Series';
-    if (small) small.textContent = cardiac ? (state.cardiacDataVisible ? 'Close' : 'Open') : (hidden ? 'Show' : 'Hide');
-    els.btnToggleSeries.title = cardiac ? 'Buka/tutup data series mentah' : 'Hide/show panel series kiri';
-  }
-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 80);
 }
-
 function toggleSeriesPanel() {
   if (state.viewerMode === 'ct_cardiac') {
     state.cardiacDataVisible = !state.cardiacDataVisible;
@@ -573,31 +568,10 @@ function toggleSeriesPanel() {
   applySeriesPanelState();
 }
 
-function applyReadingFullscreenState() {
-  document.body.classList.toggle('reading-fullscreen', !!state.readingFullscreen);
-  if (els.viewerLayout) els.viewerLayout.classList.toggle('reading-fullscreen-layout', !!state.readingFullscreen);
-  if (els.btnReadingFullscreen) {
-    els.btnReadingFullscreen.classList.toggle('active', !!state.readingFullscreen);
-    const small = els.btnReadingFullscreen.querySelector('small');
-    if (small) small.textContent = state.readingFullscreen ? 'Exit' : 'F11';
-    els.btnReadingFullscreen.title = state.readingFullscreen ? 'Keluar fullscreen viewer' : 'Fullscreen viewer; panel expertise kanan disembunyikan';
-  }
-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 100);
+function toggleReadingFullscreen(force) {
+  closeViewerToolbarMenus();
+  return ui.toggleFullscreen(force);
 }
-
-async function toggleReadingFullscreen(force) {
-  const next = typeof force === 'boolean' ? force : !state.readingFullscreen;
-  state.readingFullscreen = next;
-  applyReadingFullscreenState();
-  try {
-    if (next && !document.fullscreenElement) await document.documentElement.requestFullscreen();
-    if (!next && document.fullscreenElement) await document.exitFullscreen();
-  } catch (err) {
-    // CSS focus mode remains active if the OS/browser fullscreen request is rejected.
-    console.warn('Fullscreen API:', err);
-  }
-}
-
 function currentStudyLabel() {
   if (!state.activeStudy) return 'Belum ada pasien terbuka.';
   return `${state.activeStudy.patient_name || 'Unknown Patient'} · ${formatDate(state.activeStudy.study_date)} · ${state.activeStudy.modality_summary || '-'}${state.activeStudy.source_facility ? ' · ' + state.activeStudy.source_facility : ''}`;
@@ -1917,6 +1891,7 @@ function setActiveViewport(index) {
   state.activeViewport = nextIndex;
   state.viewports.forEach(v => v.root.classList.toggle('active', v.index === nextIndex));
   syncSeriesCardStates();
+  ui.renderIdentity(state.activeStudy, activeVp()?.payload?.meta);
   updateStatusForActiveViewport();
   hideMeasurementMenu();
   return true;
@@ -3009,7 +2984,8 @@ function updateViewportOverlays(vp, meta = vp.viewer.image?.meta) {
   if (!meta || !state.activeStudy) { vp.els.tl.textContent = vp.els.tr.textContent = vp.els.bl.textContent = vp.els.br.textContent = ''; return; }
   vp.els.plane.textContent = planeLabel(vp.orientation);
   vp.els.series.textContent = `${meta.Modality || '-'} #${meta.SeriesNumber || '-'} · ${meta.SeriesDescription || vp.series?.series_description || '-'}`;
-  vp.els.tl.textContent = `${state.activeStudy.patient_name || 'Unknown'}\nID: ${state.activeStudy.patient_id || '-'}\n${state.activeStudy.patient_sex || '-'} ${state.activeStudy.patient_birth_date || ''}`;
+  vp.els.tl.textContent = AdenaUiEngine.patientOverlay(state.activeStudy, meta);
+  if (state.activeViewport === vp.index) ui.renderIdentity(state.activeStudy, meta);
   vp.els.tr.textContent = `${meta.Modality || '-'}\n${formatDate(meta.StudyDate)}\nSeries: ${meta.SeriesNumber || '-'}`;
   vp.els.bl.textContent = `${meta.SeriesDescription || ''}\n${meta.Rows || '-'} x ${meta.Columns || '-'} · ${meta.BitsAllocated || '-'} bit`;
   vp.els.br.textContent = `Instance: ${meta.InstanceNumber || '-'}\n${vp.activeIndex + 1}/${vp.instances.length}`;
@@ -3322,51 +3298,31 @@ function refreshWorklistStats() {
     .filter(p => state.patientFacility === 'all' || p.source_facility === state.patientFacility)
     .filter(p => state.patientExamType === 'all' || p.exam_type === state.patientExamType);
   const count = status => all.filter(p => patientReadStatus(p) === status).length;
-  const target = $('worklistStats');
-  if (!target) return;
-  target.innerHTML = `<div class="count-card"><small>Total</small><b>${all.length}</b></div><div class="count-card count-new"><small>Baru</small><b>${count('new')}</b></div><div class="count-card count-read"><small>Sudah Dibuka</small><b>${count('opened')}</b></div>`;
+  ui.renderCounts({total:all.length,fresh:count('new'),opened:count('opened')});
 }
 function updateActiveStudyIdentity() {
-  const study = state.activeStudy;
-  const name = $('activePatientIdentity'), details = $('activeStudyIdentity');
-  if (!name || !details) return;
-  name.textContent = study ? `${study.patient_name || 'Unknown Patient'} · ID: ${study.patient_id || '-'}` : 'Pilih pasien dari database';
-  details.textContent = study ? `Acc. No: ${study.accession_number || '-'} · ${formatDate(study.study_date)} · ${study.modality_summary || ''} ${study.study_description || ''}` : '';
-  const detail = $('studyDetail'), picker = $('studyPicker');
-  if (detail) detail.innerHTML = study ? `<b>${escapeHtml(study.patient_name || '-')}</b><span>ID: ${escapeHtml(study.patient_id || '-')}</span><span>${escapeHtml(study.modality_summary || '')} · ${escapeHtml(study.study_description || '-')}</span><span>${escapeHtml(formatDate(study.study_date))} · ${Number(state.seriesRows?.length || 0)} series</span>` : 'Belum ada studi dipilih.';
-  if (picker) {
-    const rows = study ? state.studies.filter(x => Number(x.patient_db_id) === Number(study.patient_db_id)) : [];
-    picker.replaceChildren(...rows.map(row => { const option = document.createElement('option'); option.value = String(row.id); option.textContent = formatDate(row.study_date) + ' · ' + (row.study_description || row.modality_summary || 'Study'); return option; }));
-    picker.disabled = !rows.length; picker.value = study ? String(study.id) : '';
-  }
-  for (const id of ['btnDetailViewer','btnDetailReport','btnDetailExport']) if ($(id)) $(id).disabled = !study;
-
+  const study=state.activeStudy, meta=activeVp()?.payload?.meta;
+  const rows=study?state.studies.filter(x=>Number(x.patient_db_id)===Number(study.patient_db_id)):[];
+  ui.renderIdentity(study,meta);
+  ui.renderStudyDetails(study,meta,rows,state.seriesRows?.length||0);
 }
 function renderPatientsTable(rows) {
   if (!els.patientsTable) return;
   refreshWorklistStats();
-  const table = els.patientsTable;
-  table.innerHTML = `<thead><tr><th>Status</th><th>Pasien / ID</th><th>Studi</th><th>Tanggal</th></tr></thead><tbody></tbody>`;
-  const body = table.querySelector('tbody');
   updatePatientSelectionUi(rows);
-  if (!rows.length) {
-    body.innerHTML = '<tr><td colspan="4" class="muted">Tidak ada pasien sesuai filter.</td></tr>';
-    return;
-  }
-  for (const patient of rows) {
-    const id = Number(patient.id), checked = state.selectedPatientIds.has(id);
-    const status = patientReadStatus(patient);
-    const tr = document.createElement('tr');
-    tr.className = `worklist-patient-row ${checked ? 'selected' : ''} ${status === 'new' ? 'patient-new' : ''} ${Number(state.activeStudy?.patient_db_id) === id ? 'active-patient-row' : ''}`;
-    tr.dataset.patientId = String(id);
-    tr.innerHTML = `<td><div class="patient-cell-status"><input type="checkbox" class="patient-check" aria-label="Pilih ${escapeHtml(patient.patient_name || '')}" ${checked ? 'checked' : ''}/><span class="status-dot ${status}" title="${studyStatusText(status)}"></span></div></td><td><div class="patient-primary-text"><b title="${escapeHtml(patient.patient_name || '')}">${escapeHtml(patient.patient_name || 'Unknown Patient')}</b><small>${escapeHtml(patient.patient_id || '-')}</small></div></td><td class="patient-exam"><b>${escapeHtml(patient.modality_summary || '-')}</b><small title="${escapeHtml(patient.latest_study_description || '')}">${escapeHtml(patient.latest_study_description || patient.exam_type || '-')}</small></td><td class="patient-exam"><small>${escapeHtml(formatDate(patient.latest_study_date))}</small></td>`;
-    tr.querySelector('.patient-check').addEventListener('click', event => { event.stopPropagation(); if (event.target.checked) state.selectedPatientIds.add(id); else state.selectedPatientIds.delete(id); updatePatientSelectionUi(rows); tr.classList.toggle('selected',event.target.checked); });
-    tr.addEventListener('click', () => openPatient(patient));
-    body.appendChild(tr);
-  }
+  const patientsById = new Map(rows.map(patient => [Number(patient.id),patient]));
+  ui.renderWorklist(rows.map(patient => {
+    const id=Number(patient.id), status=patientReadStatus(patient);
+    return {id, selected:state.selectedPatientIds.has(id), active:Number(state.activeStudy?.patient_db_id)===id,
+      status, statusText:studyStatusText(status), name:patient.patient_name||'Unknown Patient',
+      patientId:patient.patient_id||'-', modality:patient.modality_summary||'-',
+      exam:patient.latest_study_description||patient.exam_type||'-', date:formatDate(patient.latest_study_date)};
+  }), {
+    select(id,checked) { if(checked)state.selectedPatientIds.add(id);else state.selectedPatientIds.delete(id);updatePatientSelectionUi(rows); },
+    open(id) { const patient=patientsById.get(id); if(patient)openPatient(patient); }
+  });
   updateActiveStudyIdentity();
 }
-
 
 async function importFolderFromDialog() {
   const folder = await window.adenaApi.selectFolder();
@@ -3440,43 +3396,30 @@ function navigateTo(page) {
   if (page === 'report') showDraftPane(true);
   if (page !== 'setting') { applySeriesPanelState(); renderDatabase(); ensureReportEditorReady(); }
   hideAutotextPopup();
-  setTimeout(() => state.viewports.forEach(v => settleViewportFit(v)), 50);
+  refreshViewerAfterPanelChange(50);
 }
 
-function refreshViewerAfterPanelChange(delay = 80) {
-  setTimeout(() => {
-    state.viewports.forEach(v => settleViewportFit(v));
+function refreshViewerAfterPanelChange(delay = 40) {
+  clearTimeout(panelResizeTimer);
+  panelResizeTimer = setTimeout(() => {
+    // Viewport geometry observes its dimensions; no reinitialization/fit/reset.
+    state.viewports.forEach(v => v.viewer.resize());
     refreshReferenceLines(activeVp());
-    window.dispatchEvent(new Event('resize'));
   }, delay);
 }
 function setReportPanelMaximized(maximized) {
-  if (!els.viewerLayout || !els.reportPanel) return;
-  const next = !!maximized;
-  els.viewerLayout.classList.toggle('report-maximized', next);
-  els.reportPanel.classList.toggle('is-maximized', next);
-  if (els.btnMaximizeReportPanel) {
-    els.btnMaximizeReportPanel.textContent = next ? '❐' : '⛶';
-    els.btnMaximizeReportPanel.title = next ? 'Restore AI Chat' : 'Maximize AI Chat';
-    els.btnMaximizeReportPanel.setAttribute('aria-label', els.btnMaximizeReportPanel.title);
-  }
-  if (next) setReportPanelHidden(false, { keepMaximized: true });
+  ui.panelMaximized(!!maximized);
+  if (maximized) setReportPanelHidden(false, {keepMaximized:true});
   ensureReportEditorReady();
-  refreshViewerAfterPanelChange(100);
 }
 function setReportPanelHidden(hidden, opts = {}) {
-  if (!els.viewerLayout || !els.reportPanel) return;
-  const nextHidden = !!hidden;
-  if (nextHidden && !opts.keepMaximized) setReportPanelMaximized(false);
-  els.viewerLayout.classList.toggle('report-hidden', nextHidden);
-  els.reportPanel.hidden = nextHidden;
-  if (els.btnShowReportPanel) els.btnShowReportPanel.hidden = !nextHidden;
-  if (!nextHidden) {
+  if (hidden && !opts.keepMaximized) ui.panelMaximized(false);
+  ui.panelHidden(!!hidden);
+  if (!hidden) {
     ensureReportEditorReady();
-    if (state.aiChatUnreadCount > 0) requestAnimationFrame(() => focusLatestAiAnswer({ markRead: true }));
-    setTimeout(() => els.aiChatInput?.focus(), 30);
+    if (state.aiChatUnreadCount > 0) requestAnimationFrame(() => focusLatestAiAnswer({markRead:true}));
+    setTimeout(() => els.aiChatInput?.focus(),30);
   }
-  refreshViewerAfterPanelChange(80);
 }
 function initReportPanelControls() {
   if (els.aiChatNewMessageNotice) els.aiChatNewMessageNotice.addEventListener('click', () => focusLatestAiAnswer({ markRead: true }));
@@ -3506,40 +3449,7 @@ function initReportPanelControls() {
   if (els.btnHideReportPanel) els.btnHideReportPanel.addEventListener('click', () => setReportPanelHidden(true));
   if (els.btnShowReportPanel) els.btnShowReportPanel.addEventListener('click', () => setReportPanelHidden(false));
   if (els.btnMaximizeReportPanel) els.btnMaximizeReportPanel.addEventListener('click', () => setReportPanelMaximized(!els.viewerLayout?.classList.contains('report-maximized')));
-  const handle = els.reportResizeHandle;
-  if (!handle || !els.viewerLayout) return;
-  let dragging = false;
-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const onMove = e => {
-    if (!dragging || !els.viewerLayout) return;
-    els.viewerLayout.classList.remove('report-maximized');
-    els.reportPanel?.classList.remove('is-maximized');
-    if (els.btnMaximizeReportPanel) {
-      els.btnMaximizeReportPanel.textContent = '⛶';
-      els.btnMaximizeReportPanel.title = 'Maximize AI Chat';
-      els.btnMaximizeReportPanel.setAttribute('aria-label', 'Maximize AI Chat');
-    }
-    const rect = els.viewerLayout.getBoundingClientRect();
-    const width = clamp(rect.right - e.clientX, 260, Math.max(680, Math.floor(rect.width * 0.78)));
-    els.viewerLayout.style.setProperty('--report-panel-width', `${Math.round(width)}px`);
-    state.viewports.forEach(v => settleViewportFit(v));
-    refreshReferenceLines(activeVp());
-  };
-  const stop = () => {
-    if (!dragging) return;
-    dragging = false;
-    document.body.classList.remove('resizing-report-panel');
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', stop);
-    refreshViewerAfterPanelChange(60);
-  };
-  handle.addEventListener('mousedown', e => {
-    e.preventDefault();
-    dragging = true;
-    document.body.classList.add('resizing-report-panel');
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', stop);
-  });
+
 }
 
 function applyLayout(layout) {
@@ -3553,7 +3463,7 @@ function applyLayout(layout) {
   document.querySelectorAll('[data-layout]').forEach(btn => btn.classList.toggle('active', btn.dataset.layout === state.layout));
   const m = state.layout.match(/^(\d)x(\d)$/);
   if (m) updateLayoutGridHighlight(Number(m[1]), Number(m[2]));
-  setTimeout(() => { state.viewports.forEach(v => settleViewportFit(v)); refreshReferenceLines(activeVp()); }, 80);
+  refreshViewerAfterPanelChange(80);
   if (state.layout === 'acs') applyAcsLayout().catch(err => setStatus(err.message));
 }
 
@@ -3704,7 +3614,7 @@ function parseChatMetadata(row = {}) {
 }
 
 function isAiChatPanelHidden() {
-  return !!els.reportPanel?.hidden || !!els.viewerLayout?.classList.contains('report-hidden');
+  return ui.fullscreen.active || !!els.reportPanel?.hidden || !!els.viewerLayout?.classList.contains('report-hidden');
 }
 
 function isAiChatNearBottom(threshold = 72) {
@@ -4117,9 +4027,6 @@ if (els.aiReportEditInstruction) {
 }
 document.addEventListener('selectionchange', () => { if (document.activeElement === els.reportEditor || isNodeInsideReportEditor(window.getSelection()?.anchorNode)) setTimeout(rememberReportSelection, 0); });
 if (els.btnReadingFullscreen) els.btnReadingFullscreen.addEventListener('click', () => toggleReadingFullscreen());
-document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement && state.readingFullscreen) { state.readingFullscreen = false; applyReadingFullscreenState(); }
-});
 // Floating menus can escape toolbar overflow (menus are portaled into body).
 const wlButton=document.getElementById('btnWlPresetMenu'), captureButton=document.getElementById('btnCaptureMenu');
 wlButton.addEventListener('click',e=>{e.stopPropagation();renderWlPresets();toggleToolbarMenu(document.getElementById('wlPresetMenu'),wlButton);});
@@ -4203,9 +4110,8 @@ document.addEventListener('keydown', e => {
   if (!isTyping && activePage() === 'database' && (e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAllVisiblePatients(); return; }
   if (!isTyping && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); showEllipsoidVolumePopup(); return; }
   if (!isTyping && e.shiftKey && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); showRatioPopup(); return; }
-  if (e.key === 'Escape') { closeViewerToolbarMenus(); closeWlPresetDialog(); document.getElementById('capturePreviewDialog').hidden=true; closeVolumePopup(); closeRatioPopup(); closeDownloadModal(); closeCardiacPhaseModal(); hideMeasurementMenu(); if (state.readingFullscreen) toggleReadingFullscreen(false); }
+  if (e.key === 'Escape') { closeViewerToolbarMenus(); closeWlPresetDialog(); document.getElementById('capturePreviewDialog').hidden=true; closeVolumePopup(); closeRatioPopup(); closeDownloadModal(); closeCardiacPhaseModal(); hideMeasurementMenu(); toggleReadingFullscreen(false); }
   if (isTyping) return;
-  if (e.key === 'F11') { e.preventDefault(); toggleReadingFullscreen(); return; }
   if (e.key === 'w' || e.key === 'W') document.querySelector('[data-tool="window"]').click();
   if (e.key === 'p' || e.key === 'P') document.querySelector('[data-tool="pan"]').click();
   if (e.key === 'l' || e.key === 'L') document.querySelector('[data-tool="length"]').click();
@@ -4264,30 +4170,7 @@ if (els.btnCardiacMpr) els.btnCardiacMpr.addEventListener('click', buildTrueMpr)
   if (all) all.addEventListener('click', () => toggleAllVisiblePatients(filterPatients()));
   const statusFilter = document.getElementById('patientReadFilter');
   if (statusFilter) statusFilter.addEventListener('change', () => { state.patientReadFilter = statusFilter.value; renderPatientsTable(filterPatients()); });
-  const layout = document.getElementById('workstationLayout');
-  const grip = document.getElementById('worklistResizeHandle');
-  const hide = document.getElementById('btnCollapseWorklist');
-  const saved = Number(localStorage.getItem('adena.worklistWidth'));
-  const setWidth = width => { const next = Math.min(620, Math.max(280, width)); layout.style.setProperty('--worklist-width', `${next}px`); localStorage.setItem('adena.worklistWidth', String(next)); refreshViewerAfterPanelChange(100); };
-  if (Number.isFinite(saved) && saved >= 280) setWidth(saved);
-  if (grip && layout) {
-    grip.addEventListener('pointerdown', event => {
-      if (layout.classList.contains('worklist-collapsed')) return;
-      event.preventDefault(); grip.setPointerCapture(event.pointerId);
-    });
-    grip.addEventListener('pointermove', event => {
-      if (!grip.hasPointerCapture(event.pointerId)) return;
-      const left = layout.getBoundingClientRect().left;
-      setWidth(event.clientX - left - 4);
-    });
-    grip.addEventListener('keydown', event => { if (!['ArrowLeft','ArrowRight'].includes(event.key)) return; event.preventDefault(); setWidth((document.getElementById('patientWorklist')?.getBoundingClientRect().width || 400) + (event.key === 'ArrowLeft' ? -20 : 20)); });
-  }
-  if (hide && layout) hide.addEventListener('click', () => {
-    const collapsed = layout.classList.toggle('worklist-collapsed');
-    hide.textContent = collapsed ? '❯❯' : '❮❮';
-    hide.title = collapsed ? 'Tampilkan daftar pasien' : 'Sembunyikan daftar pasien';
-    refreshViewerAfterPanelChange();
-  });
+  ui.bindPanelSizing();
   // The normal study selection pipeline remains unchanged; refresh the banner after selection.
   document.addEventListener('click', event => {
     if (event.target.closest('.worklist-patient-row')) setTimeout(updateActiveStudyIdentity, 250);

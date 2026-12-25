@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Adena Dicom Viewer</title>
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="ui.css" />
 </head>
 <body>
   <div class="shell shell-bottom-nav">
@@ -75,8 +76,9 @@
               <button id="btnDeletePatients" class="danger" disabled>▤ Hapus Pasien</button>
             </div>
             <div class="table-wrap patient-table-wrap"><table id="patientsTable"></table></div>
-            <section class="study-details" aria-label="Detail study">
-              <h3>Detail Studi</h3>
+            <details class="study-details" aria-label="Detail study">
+              <summary>Detail Studi</summary>
+              <div class="study-details-content">
               <div id="studyDetail">Belum ada studi dipilih.</div>
               <label for="studyPicker">Studi pasien</label>
               <select id="studyPicker" disabled><option>Belum ada pasien</option></select>
@@ -85,7 +87,8 @@
                 <button id="btnDetailReport" disabled>Laporan</button>
                 <button id="btnDetailExport" disabled>Ekspor</button>
               </div>
-            </section>
+              </div>
+            </details>
             <div id="databaseMiniStats" class="database-mini-stats" aria-live="polite"></div>
           </section>
         </section>
@@ -125,7 +128,7 @@
             <div class="study-identity-bar" id="studyIdentityBar"><div id="activePatientIdentity">Pilih pasien dari database</div><div id="activeStudyIdentity"></div></div>
             <div class="viewer-toolbar">
               <button id="btnToggleSeries" title="Hide/show panel series kiri"><span class="tool-ico">☰</span><b>Series</b><small>Hide</small></button>
-              <button id="btnReadingFullscreen" title="Fullscreen viewer; panel expertise kanan disembunyikan"><span class="tool-ico">⛶</span><b>Full</b><small>F11</small></button>
+              <button id="btnReadingFullscreen" title="Fullscreen hanya DICOM Viewer (F11)" aria-pressed="false"><span class="tool-ico">⛶</span><b>Full</b><small>F11</small></button>
               <div class="split-control" id="wlPresetWrap"><button data-tool="window" class="tool active" title="Window Width/Level — shortcut W. Drag: horizontal=width, vertical=level"><span class="tool-ico">◫</span><b>W/L</b><small>W</small></button><button type="button" id="btnWlPresetMenu" class="split-arrow" title="Window Level presets" aria-label="Buka pilihan Window Level">▾</button><div id="wlPresetMenu" class="adena-float-menu adena-wl-menu" hidden><div class="adena-popup-heading">Window Level Presets <span>WW / WL</span></div><div id="wlPresetItems"></div><button type="button" id="btnAddWlPreset" class="adena-popup-add">＋ Tambah preset custom</button></div></div>
               <button data-tool="pan" class="tool" title="Pan — shortcut P. Middle mouse drag always pans"><span class="tool-ico">✋</span><b>Pan</b><small>P</small></button>
               <div class="toolbar-menu-wrap" id="measurementToolWrap">
@@ -191,7 +194,7 @@
           </section>
 
           <aside class="panel report-panel ai-chat-panel" id="reportPanel">
-            <div class="report-resize-handle" id="reportResizeHandle" title="Geser untuk memperbesar atau memperkecil panel" aria-label="Resize AI Chat"></div>
+            <div class="report-resize-handle" id="reportResizeHandle" role="separator" tabindex="0" title="Geser untuk memperbesar atau memperkecil panel" aria-label="Resize AI Chat"></div>
             <div class="report-title-row ai-chat-title-row">
               <div class="panel-title">AI Chat <small id="aiActiveProviderLabel">scientific advisor</small></div>
               <div class="report-window-buttons">
@@ -483,6 +486,8 @@
   <div class="adena-dialog-overlay" id="wlPresetDialog" hidden><div class="adena-dialog" role="dialog" aria-modal="true" aria-label="Custom Window Level"><h3 id="wlPresetDialogTitle">Custom Window Level</h3><label>Nama preset<input id="wlPresetName" maxlength="60" placeholder="Contoh: CT Urologi"></label><label>Window Width (WW)<input type="number" id="wlPresetWidth" min="1" max="1000000" step="any"></label><label>Window Level (WL)<input type="number" id="wlPresetCenter" step="any"></label><div class="adena-dialog-actions"><button id="wlPresetCancel" type="button">Batal</button><button id="wlPresetSave" type="button">Simpan</button></div></div></div>
   <div class="adena-dialog-overlay" id="capturePreviewDialog" hidden><div class="adena-dialog adena-capture-preview" role="dialog" aria-modal="true" aria-label="Pratinjau capture"><h3 id="capturePreviewTitle">Capture Preview</h3><img id="capturePreviewImage" alt="Capture preview"><div class="adena-dialog-actions"><button id="captureClosePreview" type="button">Tutup</button><button id="captureSavePng" type="button">Simpan PNG</button><button id="captureSaveJpg" type="button">Simpan JPG</button></div></div></div>
     <script src="windowPresets.js"></script>
+  <script src="../engines/uiEngine.js"></script>
+  <script src="../dicom/viewportGeometry.js"></script>
   <script src="viewerCanvas.js"></script>
   <script src="app.js"></script>
 
